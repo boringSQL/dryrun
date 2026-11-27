@@ -331,6 +331,13 @@ SELECT name, setting, unit
        'min_parallel_index_scan_size', 'parallel_leader_participation',
        'jit', 'jit_above_cost', 'jit_inline_above_cost',
        'jit_optimize_above_cost',
+       -- the remaining planner allowlist names; enable\_% covers the rest
+       'constraint_exclusion', 'cursor_tuple_fraction',
+       'from_collapse_limit', 'join_collapse_limit',
+       'plan_cache_mode', 'recursive_worktable_factor',
+       'min_eager_agg_group_size',
+       'geqo', 'geqo_effort', 'geqo_generations', 'geqo_pool_size',
+       'geqo_seed', 'geqo_selection_bias', 'geqo_threshold',
        'autovacuum', 'autovacuum_vacuum_threshold',
        'autovacuum_vacuum_scale_factor', 'autovacuum_analyze_threshold',
        'autovacuum_analyze_scale_factor', 'autovacuum_vacuum_cost_delay',

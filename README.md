@@ -84,7 +84,7 @@ The npm package wraps the same Go binary; every CLI command works identically. C
 
 **From source:**
 
-Requires Go 1.26+. If you don't have it, install via [go.dev/dl](https://go.dev/dl/).
+Requires Go 1.27+. If you don't have it, install via [go.dev/dl](https://go.dev/dl/).
 
 ```sh
 git clone https://github.com/boringsql/dryrun.git
@@ -256,6 +256,20 @@ dryrun snapshot capture --from "$REPLICA2_URL" --label replica2
 With `[[node]]` blocks in `dryrun.toml`, `dryrun snapshot capture --all` does all of them in one go.
 
 The MCP `describe_table` (node breakdown) and `detect kind=anomalies` tools then expose per-node `idx_scan` so you can spot routing imbalances. See [docs/multi-node-stats.md](docs/multi-node-stats.md).
+
+### Export a capture as facts
+
+`stuntdb up` and `regresql` read a facts directory instead of `history.db`:
+
+```sh
+dryrun snapshot export --facts prod.facts               # latest statistics capture
+dryrun snapshot export --facts old.facts --at latest~1  # an older capture
+dryrun snapshot export --facts prod.facts --node primary
+```
+
+The directory has `meta.json`, `stats.sql`, `settings.json` and, when query statistics exist, `workload.json`. It never has `schema.sql`: a dryrun snapshot holds no function bodies or sequence definitions, so pass the real schema dump to `stuntdb up --schema`. Attribute statistics cover only real table columns; relation statistics still cover indexes, expression indexes included, so a plan sees the same sizes. The restore calls carry the server version the statistics came from, so one export can load on another major.
+
+The export refuses a workload when `pg_stat_statements` was reset during the capture, when the capture predates the current row-selection rule, when nested rows were kept, or when a member is missing block counters: a share of blocks computed from those rows would be wrong. A row cap or an eviction is reported in `omitted` instead. With more than one node in history, `--node` chooses whose workload is written.
 
 ### Multiple databases per project
 

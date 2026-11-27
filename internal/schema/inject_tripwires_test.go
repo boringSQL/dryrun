@@ -248,11 +248,11 @@ func TestInjectStats_WarnsOnNonPositiveReltuples(t *testing.T) {
 	}
 }
 
-// A partitioned parent has only inherited=true pg_stats rows (see stats_test.go's
-// DedupsInheritedRows), and injection must round-trip that flag rather than always
-// writing stainherit=false — otherwise the injected stats land where the planner
-// never looks for a partitioned parent. Legacy (pre-PG18) path only, since it writes
-// pg_statistic directly; the PG18 path goes through pg_restore_attribute_stats.
+// A partitioned parent has only inherited=true pg_stats rows, and injection must
+// round-trip that flag rather than always writing stainherit=false — otherwise the
+// injected stats land where the planner never looks for a partitioned parent.
+// Legacy (pre-PG18) path only, since it writes pg_statistic directly; the PG18 path
+// goes through pg_restore_attribute_stats.
 func TestInjectStats_PartitionedParentColumnStatsAreInherited(t *testing.T) {
 	pool := livePool(t)
 	ctx := context.Background()

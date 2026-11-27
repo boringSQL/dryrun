@@ -167,7 +167,9 @@ func Annotate(planner *snapshot.PlannerStatsSnapshot, sch *snapshot.SchemaSnapsh
 		tables[sch.Tables[i].Qual()] = &sch.Tables[i]
 	}
 
-	// measured column widths per table
+	// measured column widths per table. An inheritance parent has an own-heap
+	// row and an inherited row for one column and the capture orders own-heap
+	// first; the inherited width covers children too, so keep the first.
 	widths := make(map[snapshot.QualifiedName]map[string]int)
 	for i := range planner.Columns {
 		c := &planner.Columns[i]
@@ -178,6 +180,9 @@ func Annotate(planner *snapshot.PlannerStatsSnapshot, sch *snapshot.SchemaSnapsh
 		if m == nil {
 			m = make(map[string]int)
 			widths[c.Table] = m
+		}
+		if _, seen := m[c.Column]; seen {
+			continue
 		}
 		m[c.Column] = *c.Stats.AvgWidth
 	}

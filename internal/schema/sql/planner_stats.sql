@@ -109,9 +109,9 @@ SELECT r.table_schema,
 
 -- name: fetch-planner-column-stats
 -- mcv/histogram as text to avoid type juggling; jsonb MCV stripped to keep row payloads out of the artifact
--- inheritance parents have two rows per column (f/t); prefer the own-heap row
-SELECT DISTINCT ON (s.schemaname, s.tablename, s.attname)
-       s.schemaname               AS schema_name,
+-- inheritance keeps both rows (f = own heap, t = with children); sorting f first lets
+-- consumers that want one row keep the old own-heap choice
+SELECT s.schemaname               AS schema_name,
        s.tablename                AS table_name,
        s.attname                  AS column_name,
        s.null_frac::float8        AS null_frac,

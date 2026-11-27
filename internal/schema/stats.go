@@ -27,6 +27,7 @@ func CapturePlannerStats(ctx context.Context, pool Querier, schemaRefHash string
 	// cast before +1 since mxid_age is int4 and nears INT_MAX at wraparound.
 	var (
 		database                  string
+		pgVersion                 string
 		databaseXid, databaseMxid int64
 		takenAt                   time.Time
 	)
@@ -34,8 +35,8 @@ func CapturePlannerStats(ctx context.Context, pool Querier, schemaRefHash string
 		"SELECT current_database(), "+
 			"pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::int8, "+
 			"(pg_catalog.mxid_age('1'::xid)::int8 + 1), "+
-			"now()",
-	).Scan(&database, &databaseXid, &databaseMxid, &takenAt); err != nil {
+			"now(), version()",
+	).Scan(&database, &databaseXid, &databaseMxid, &takenAt, &pgVersion); err != nil {
 		return nil, fmt.Errorf("query snapshot reference counters: %w", err)
 	}
 	takenAt = takenAt.UTC()
@@ -66,6 +67,7 @@ func CapturePlannerStats(ctx context.Context, pool Querier, schemaRefHash string
 		SchemaRefHash: schemaRefHash,
 		Database:      database,
 		Timestamp:     takenAt,
+		PgVersion:     pgVersion,
 		DatabaseXid:   databaseXid,
 		DatabaseMxid:  databaseMxid,
 		Tables:        tables,

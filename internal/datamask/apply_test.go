@@ -128,6 +128,39 @@ databases:
 	assertPreserved(t, statsOf(t, snap, "users", "id"), "users.id")
 }
 
+// An inheritance parent carries an own-heap and an inherited row for the same
+// column. Both hold the same values, so both are masked, but the column is
+// counted once.
+func TestApplyPlannerMasksBothInheritanceRows(t *testing.T) {
+	path := writeMasks(t, `version: 1
+databases:
+  dev:
+    columns:
+      users.email: { expr: "x", tags: [pii] }
+`)
+	p, err := masking.Load(path, "dev", nil)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	inherited := colEntry("public", "users", "email")
+	inherited.Inherited = true
+	snap := &schema.PlannerStatsSnapshot{
+		Database: "dev",
+		Columns: []schema.ColumnStatsEntry{
+			colEntry("public", "users", "email"),
+			inherited,
+		},
+	}
+
+	MaskPlanner(p, snap)
+	if got := snap.Masking.ColumnsMasked; got != 1 {
+		t.Errorf("matched count: got %d, want 1", got)
+	}
+	for _, e := range snap.Columns {
+		assertMasked(t, e.Stats, "users.email")
+	}
+}
+
 // One sensitive column drops the whole multi-column MCV list; n_distinct and
 // dependencies carry no literal values and stay. Each case starts from a stale
 // content hash so the rehash is checked too: masked cases must be rehashed,

@@ -306,6 +306,12 @@ func (s *Store) LatestPlanner(ctx context.Context, key SnapshotKey) (*schema.Pla
 	return s.getPlannerRef(ctx, key, NewRefLatest())
 }
 
+// GetPlannerAt resolves a ref against planner_stats; facts export uses it to
+// pick the statistics capture to render.
+func (s *Store) GetPlannerAt(ctx context.Context, key SnapshotKey, at SnapshotRef) (*schema.PlannerStatsSnapshot, error) {
+	return s.getPlannerRef(ctx, key, at)
+}
+
 // ErrSnapshotNotFound only when schema is missing; planner/activity can be absent
 func (s *Store) GetAnnotated(ctx context.Context, key SnapshotKey, at SnapshotRef) (*schema.AnnotatedSchema, error) {
 	snap, err := s.GetSchema(ctx, key, at)

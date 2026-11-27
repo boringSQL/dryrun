@@ -345,7 +345,10 @@ func snapshotCmd() *cobra.Command {
 	captureCmd := snapshotCaptureCmd(&historyDB)
 	addHistFlag(captureCmd)
 
-	cmd.AddCommand(listCmd, nodesCmd, captureCmd, diffCmd, deleteCmd,
+	exportCmd := snapshotExportCmd(&historyDB)
+	addHistFlag(exportCmd)
+
+	cmd.AddCommand(listCmd, nodesCmd, captureCmd, exportCmd, diffCmd, deleteCmd,
 		snapshotPushCmd(), snapshotPullCmd())
 	return cmd
 }

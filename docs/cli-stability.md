@@ -19,6 +19,12 @@ The artifact format carries its version in the media type (`application/vnd.dryr
 
 See [dryrun-toml.md](dryrun-toml.md) for the `[[remote]]` block and the per-profile `remote` and `stream` keys.
 
+## Experimental: facts export
+
+`dryrun snapshot export --facts <dir> [--at <ref>] [--node <label>]` writes the `meta.json`/`stats.sql`/`settings.json`/`workload.json` directory that `stuntdb up` and `regresql` read. The format is stuntdb's `format: 1`; the command and its caveats may change while that contract settles.
+
+The export selects a statistics capture (`--at`, default `latest`) and writes its planner settings. It does not write `schema.sql`. Attribute statistics are limited to real table columns, so a masked value cannot ride in an index row; index relation statistics are still exported. A workload is refused when its counters cannot support a share-of-blocks ranking, and a row cap or eviction is reported in `omitted`.
+
 ## Experimental: `dryrun check`
 
 `dryrun check` runs the `check_migration` and `validate_query` analyses offline, without an MCP client. Flags and JSON shape may change while the surface settles.

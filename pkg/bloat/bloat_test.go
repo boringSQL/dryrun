@@ -177,6 +177,37 @@ func TestAnnotate_FillsTablesAndBtreeOnly(t *testing.T) {
 	}
 }
 
+// An inheritance parent carries two pg_stats rows for one column, own heap
+// first; the inherited row also covers the children and must not overwrite the
+// own-heap width, or the parent's heap is sized from children-wide tuples.
+func TestAnnotate_KeepsOwnHeapColumnWidth(t *testing.T) {
+	width := func(v int) *int { return &v }
+	qual := snapshot.QualifiedName{Schema: "public", Name: "orders"}
+	sch := &snapshot.SchemaSnapshot{Tables: []snapshot.Table{{
+		Schema: "public", Name: "orders",
+		Columns: []snapshot.Column{{Name: "email", TypeName: "text"}},
+	}}}
+	planner := &snapshot.PlannerStatsSnapshot{
+		Tables: []snapshot.TableSizingEntry{
+			{Table: qual, Sizing: snapshot.TableSizing{Relpages: 100, Reltuples: 1000}},
+		},
+		Columns: []snapshot.ColumnStatsEntry{
+			{Table: qual, Column: "email", Stats: snapshot.ColumnStats{AvgWidth: width(20)}},
+			{Table: qual, Column: "email", Inherited: true, Stats: snapshot.ColumnStats{AvgWidth: width(200)}},
+		},
+	}
+
+	Annotate(planner, sch)
+
+	est := planner.Tables[0].Bloat
+	if est == nil {
+		t.Fatal("expected a table bloat estimate")
+	}
+	if est.AvgTupleWidth != 20 {
+		t.Errorf("avg tuple width = %d, want the own-heap 20", est.AvgTupleWidth)
+	}
+}
+
 // Annotate flags the bloat estimate Approximate for partial and expression
 // indexes (the pgstattuple-free model is unreliable there) and leaves a plain
 // btree estimate trustworthy.

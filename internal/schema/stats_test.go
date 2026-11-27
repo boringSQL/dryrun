@@ -533,9 +533,9 @@ func TestFetchQueryStatsPreflight_BatchErrorSurfaces(t *testing.T) {
 
 // A table with classic-inheritance children (TimescaleDB hypertables, trigger-based
 // partitioning) carries TWO pg_stats rows per column: inherited=f (own heap) and
-// inherited=t (own heap + children). fetchPlannerColumnStats must return exactly one
-// row per column, preferring the own-heap row when it exists.
-func TestFetchPlannerColumnStats_DedupsInheritedRows(t *testing.T) {
+// inherited=t (own heap + children). fetchPlannerColumnStats keeps both, with the
+// own-heap row first. A declarative parent has only inherited=true rows.
+func TestFetchPlannerColumnStats_KeepsInheritedRows(t *testing.T) {
 	pool := livePool(t)
 	ctx := context.Background()
 
@@ -605,10 +605,18 @@ func TestFetchPlannerColumnStats_DedupsInheritedRows(t *testing.T) {
 		}
 		return entries[0]
 	}
+	requireBothRows := func(t *testing.T, table, column string) {
+		t.Helper()
+		entries := byTableCol[table][column]
+		if len(entries) != 2 || entries[0].Inherited || !entries[1].Inherited {
+			t.Fatalf("%s.%s: got %+v, want own-heap first and inherited second", table, column, entries)
+		}
+	}
 
-	// (a) own-heap row wins, and its null_frac reflects only the parent's 200 rows,
-	// not the merged 250 — proof the own row (not the inherited one) was kept.
-	e := requireOneRow(t, "dr_inh_parent_a", "id", false)
+	// (a) own-heap row stays first, and the inherited row is kept too; its
+	// null_frac reflects the merged 250, proof the two rows are distinct.
+	requireBothRows(t, "dr_inh_parent_a", "id")
+	e := byTableCol["dr_inh_parent_a"]["id"][0]
 	if e.Stats.NDistinct == nil {
 		t.Errorf("dr_inh_parent_a.id: n_distinct is nil")
 	}

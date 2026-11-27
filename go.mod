@@ -1,6 +1,6 @@
 module github.com/boringsql/dryrun
 
-go 1.26.4
+go 1.27
 
 require (
 	github.com/BurntSushi/toml v1.6.0
@@ -11,6 +11,7 @@ require (
 	github.com/boringsql/fixturize v0.7.0
 	github.com/boringsql/qshape v0.4.2
 	github.com/boringsql/queries v1.6.5
+	github.com/boringsql/stuntdb v0.1.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/klauspost/compress v1.18.6
 	github.com/mark3labs/mcp-go v0.54.1
@@ -62,3 +63,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+// Local checkout until v0.1.0 is on the remote; drop this once it is pushed.
+replace github.com/boringsql/stuntdb => ../stuntdb

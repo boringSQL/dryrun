@@ -16,6 +16,12 @@ func MaskPlanner(p *masking.Policy, snap *schema.PlannerStatsSnapshot) {
 		return
 	}
 
+	// An inheritance parent carries an own-heap and an inherited row for the
+	// same column; both hold the same values, so mask both but count one column.
+	type columnKey struct {
+		schema, table, column string
+	}
+	seen := make(map[columnKey]bool, len(snap.Columns))
 	for i := range snap.Columns {
 		c := &snap.Columns[i]
 		if !p.IsSensitive(c.Table.Schema, c.Table.Name, c.Column) {
@@ -24,7 +30,11 @@ func MaskPlanner(p *masking.Policy, snap *schema.PlannerStatsSnapshot) {
 		c.Stats.MostCommonVals = nil
 		c.Stats.MostCommonFreqs = nil
 		c.Stats.HistogramBounds = nil
-		snap.Masking.ColumnsMasked++
+		k := columnKey{c.Table.Schema, c.Table.Name, c.Column}
+		if !seen[k] {
+			seen[k] = true
+			snap.Masking.ColumnsMasked++
+		}
 	}
 
 	for i := range snap.ExtendedStats {

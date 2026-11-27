@@ -559,7 +559,9 @@ type (
 	ColumnStatsEntry struct {
 		Table  QualifiedName `json:"table"`
 		Column string        `json:"column"`
-		// set when only an inherited pg_stats row exists; omitempty keeps pre-fix hashes stable
+		// true for the with-children pg_stats row; an inheritance parent can carry
+		// both false (own heap) and true (own heap + children) for one column.
+		// omitempty keeps pre-fix hashes stable.
 		Inherited bool        `json:"inherited,omitempty"`
 		Stats     ColumnStats `json:"stats"`
 	}
@@ -605,6 +607,10 @@ type (
 		ContentHash   string    `json:"content_hash"`
 		Database      string    `json:"database"`
 		Timestamp     time.Time `json:"timestamp"`
+		// Server banner at planner capture. Additive and outside the digest:
+		// an upgrade between schema and planner captures must not mislabel the
+		// stats, but must also not move historical hashes.
+		PgVersion string `json:"pg_version,omitempty"`
 		// next-xid/next-multixact at capture; reference points for deriving the per-table
 		// ages. volatile, so excluded from ComputePlannerContentHash to preserve dedup.
 		DatabaseXid   int64                `json:"database_xid,omitempty"`
