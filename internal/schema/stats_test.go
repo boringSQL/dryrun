@@ -776,3 +776,84 @@ func TestCapturePlannerStats_ExtendedStatistics(t *testing.T) {
 
 	find("dr_extstats_part_s", true)
 }
+
+// A live idle-in-transaction writer must show up as a backend_xid holder, and
+// the capture's own backend must not: its REPEATABLE READ snapshot always holds
+// an xmin, so the query skips pg_backend_pid().
+func TestCaptureActivityStats_XminHorizonAgainstLiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS dryrun_xmin_horizon_test (id int)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DROP TABLE IF EXISTS dryrun_xmin_horizon_test`)
+	})
+
+	blocker, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire blocker: %v", err)
+	}
+	defer blocker.Release()
+	var blockerPID int64
+	if err := blocker.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID); err != nil {
+		t.Fatalf("blocker pid: %v", err)
+	}
+	tx, err := blocker.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `INSERT INTO dryrun_xmin_horizon_test VALUES (1)`); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	var blockerXid int64
+	if err := tx.QueryRow(ctx, `SELECT pg_current_xact_id()::text::int8`).Scan(&blockerXid); err != nil {
+		t.Fatalf("blocker xid: %v", err)
+	}
+
+	// Capture through one known connection so its own pid is checkable.
+	capture, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire capture: %v", err)
+	}
+	defer capture.Release()
+	var capturePID int64
+	if err := capture.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&capturePID); err != nil {
+		t.Fatalf("capture pid: %v", err)
+	}
+
+	activity, err := CaptureActivityStats(ctx, capture, "sref-xmin-live", "live")
+	if err != nil {
+		t.Fatalf("capture activity: %v", err)
+	}
+	if activity.XminHorizon == nil {
+		t.Fatal("expected an xmin horizon capture")
+	}
+
+	var sawBlocker, sawCapture bool
+	for _, h := range activity.XminHorizon.Holders {
+		if h.PID == nil {
+			continue
+		}
+		switch *h.PID {
+		case blockerPID:
+			sawBlocker = true
+			if h.Kind != "backend" || h.Source != "backend_xid" {
+				t.Errorf("blocker holder: kind/source = %q/%q, want backend/backend_xid", h.Kind, h.Source)
+			}
+			if h.Xmin != blockerXid {
+				t.Errorf("blocker xmin = %d, want %d", h.Xmin, blockerXid)
+			}
+		case capturePID:
+			sawCapture = true
+		}
+	}
+	if !sawBlocker {
+		t.Errorf("blocker pid %d missing from holders: %+v", blockerPID, activity.XminHorizon.Holders)
+	}
+	if sawCapture {
+		t.Errorf("capture's own backend %d leaked into holders: %+v", capturePID, activity.XminHorizon.Holders)
+	}
+}

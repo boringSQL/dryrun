@@ -5,9 +5,11 @@ import "testing"
 func TestAssembleAnnotated_AttachesPlannerAndNodes(t *testing.T) {
 	sch := &SchemaSnapshot{Database: "app"}
 	pl := &PlannerStatsSnapshot{}
+	h0 := &XminHorizon{Holders: []XminHolder{{Kind: "backend", Source: "backend_xid", Xmin: 100, Age: 10}}}
+	h1 := &XminHorizon{Holders: []XminHolder{{Kind: "prepared", Source: "prepared_xid", Xmin: 90, Age: 20}}}
 	acts := []ActivityStatsSnapshot{
-		{Node: NodeIdentity{Source: "node-a"}},
-		{Node: NodeIdentity{Source: "node-b"}},
+		{Node: NodeIdentity{Source: "node-a"}, XminHorizon: h0},
+		{Node: NodeIdentity{Source: "node-b"}, XminHorizon: h1},
 	}
 
 	a := AssembleAnnotated(sch, pl, acts)
@@ -23,6 +25,9 @@ func TestAssembleAnnotated_AttachesPlannerAndNodes(t *testing.T) {
 	}
 	if a.Merged.Nodes[0].Node.Source != "node-a" || a.Merged.Nodes[1].Node.Source != "node-b" {
 		t.Fatalf("node order/identity lost: %+v", a.Merged.Nodes)
+	}
+	if a.Merged.Nodes[0].XminHorizon != h0 || a.Merged.Nodes[1].XminHorizon != h1 {
+		t.Fatalf("xmin horizon not carried per node: %+v", a.Merged.Nodes)
 	}
 }
 

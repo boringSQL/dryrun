@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -30,6 +32,8 @@ func (s *Server) handleDetect(ctx context.Context, req mcp.CallToolRequest) (*mc
 		return s.handleDetectBloatedTables(ctx, req)
 	case "vacuum_health":
 		return s.handleDetectVacuumHealth(ctx, req)
+	case "xmin_horizon":
+		return s.handleDetectXminHorizon(ctx, req)
 	case "all":
 		return s.handleDetectAll(ctx, req)
 	default:
@@ -47,6 +51,12 @@ func anomalyKey(m map[string]any) (string, string) {
 	s, _ := m["schema"].(string)
 	t, _ := m["table"].(string)
 	return s, t
+}
+
+// One holder, tagged with the node it was captured on.
+type xminEntry struct {
+	Node string `json:"node"`
+	schema.XminHolder
 }
 
 // caps never-analyzed and stale independently so it can provide more targeted advice
@@ -123,7 +133,7 @@ func (s *Server) handleDetectAll(_ context.Context, req mcp.CallToolRequest) (*m
 	if len(staleEntries)+len(unusedEntries)+len(bloatEntries)+len(bloatTableEntries)+len(anomalies)+len(vacuumEntries) > 0 {
 		filterNote = ""
 	}
-	hint = joinHints(hint, filterNote, anomalyNote, unattributedScansHint(anomaliesKept))
+	hint = joinHints(hint, filterNote, anomalyNote, unattributedScansHint(anomaliesKept), xminHolderHint(vacuumEntries))
 
 	// point next at the truncated categories only
 	var next []NextCall
@@ -342,7 +352,56 @@ func (s *Server) handleDetectVacuumHealth(_ context.Context, req mcp.CallToolReq
 	if len(entries) == 0 {
 		return s.emptyKindResult("vacuum_health", "No vacuum health concerns found.", filterNote), nil
 	}
-	return cappedKindResult(s, "vacuum_health", entries, limitArg(req), offsetArg(req), schemaF, tableF), nil
+	return cappedKindResult(s, "vacuum_health", entries, limitArg(req), offsetArg(req), schemaF, tableF,
+		xminHolderHint(entries)), nil
+}
+
+const notMeasuredXminNote = "not_measured: this snapshot has no xmin horizon capture; take a capture from a live database."
+
+// xmin_horizon is cluster state, not a table finding: one flat entry per holder,
+// tagged with its node. Not part of kind=all, which reports offenders only.
+func (s *Server) handleDetectXminHorizon(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	a, err := s.getAnnotated()
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
+	if a.Merged == nil {
+		return s.emptyKindResult("xmin_horizon", notMeasuredXminNote), nil
+	}
+
+	var entries []xminEntry
+	measured := false
+	for i := range a.Merged.Nodes {
+		n := &a.Merged.Nodes[i]
+		if n.XminHorizon == nil {
+			continue
+		}
+		measured = true
+		for j := range n.XminHorizon.Holders {
+			entries = append(entries, xminEntry{Node: n.Node.Source, XminHolder: n.XminHorizon.Holders[j]})
+		}
+	}
+	switch {
+	case !measured:
+		return s.emptyKindResult("xmin_horizon", notMeasuredXminNote), nil
+	case len(entries) == 0:
+		return s.emptyKindResult("xmin_horizon", "No xmin holders at capture."), nil
+	}
+	// nodes are label-ordered; the list is promised oldest first
+	slices.SortFunc(entries, func(a, b xminEntry) int { return cmp.Compare(b.Age, a.Age) })
+	return cappedKindResult(s, "xmin_horizon", entries, limitArg(req), offsetArg(req), "", ""), nil
+}
+
+// xminHolderHint points at the holder list when a freeze finding carries one.
+func xminHolderHint(entries []vacuum.VacuumHealth) string {
+	for i := range entries {
+		for j := range entries[i].Findings {
+			if entries[i].Findings[j].XminHolder != nil {
+				return "The oldest xmin is holding freeze back; detect kind=xmin_horizon lists every holder."
+			}
+		}
+	}
+	return ""
 }
 
 const notMeasuredIndexNote = "not_measured: this snapshot has no per-index activity (idx_scan), so no index can be called unused. Take a snapshot from a live database to record it."

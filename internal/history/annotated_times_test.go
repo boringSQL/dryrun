@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/boringsql/dryrun/internal/schema"
 )
 
 // The MCP layer reports schema, planner and activity capture times separately
@@ -31,6 +33,9 @@ func TestGetAnnotated_PreservesEachCaptureTime(t *testing.T) {
 
 	primary := activityFixture("sref-A", "ch-A1", "primary", false)
 	primary.Node.Timestamp = time.Date(2026, 7, 22, 2, 15, 0, 0, time.UTC)
+	primary.XminHorizon = &schema.XminHorizon{Holders: []schema.XminHolder{
+		{Kind: "backend", Source: "backend_xid", Xmin: 500, Age: 25},
+	}}
 	if _, err := store.PutActivity(ctx, k, primary); err != nil {
 		t.Fatalf("put primary activity: %v", err)
 	}
@@ -64,6 +69,11 @@ func TestGetAnnotated_PreservesEachCaptureTime(t *testing.T) {
 		}
 		if !n.Node.Timestamp.Equal(want) {
 			t.Errorf("%s time: want %s, got %s", n.Node.Source, want, n.Node.Timestamp)
+		}
+		if n.Node.Source == "primary" {
+			if n.XminHorizon == nil || len(n.XminHorizon.Holders) != 1 || n.XminHorizon.Holders[0].Xmin != 500 {
+				t.Errorf("primary xmin horizon lost on join: %+v", n.XminHorizon)
+			}
 		}
 	}
 }

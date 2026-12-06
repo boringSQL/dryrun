@@ -40,6 +40,8 @@ type (
 	ReplicationSlotActivity  = snapshot.ReplicationSlotActivity
 	ReplicationPeerActivity  = snapshot.ReplicationPeerActivity
 	CheckpointerActivity     = snapshot.CheckpointerActivity
+	XminHorizon              = snapshot.XminHorizon
+	XminHolder               = snapshot.XminHolder
 	TableSizingEntry         = snapshot.TableSizingEntry
 	IndexSizingEntry         = snapshot.IndexSizingEntry
 	ColumnStatsEntry         = snapshot.ColumnStatsEntry

@@ -326,6 +326,9 @@ func ComputeActivityContentHash(a *ActivityStatsSnapshot) string {
 	if a.Checkpointer != nil {
 		canonical["checkpointer"] = a.Checkpointer
 	}
+	if a.XminHorizon != nil {
+		canonical["xmin_horizon"] = a.XminHorizon
+	}
 	b, _ := json.Marshal(canonical)
 	h := sha256.Sum256(b)
 	return fmt.Sprintf("%x", h)

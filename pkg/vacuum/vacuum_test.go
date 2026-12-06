@@ -435,6 +435,88 @@ func TestAnalyzeVacuumHealth_WraparoundImminent(t *testing.T) {
 	}
 }
 
+// A horizon younger than the anti-wraparound trigger cannot be why the table is
+// twice that old, so it is attached only at Age >= freeze_max_age.
+func TestAnalyzeVacuumHealth_FreezeHolderGate(t *testing.T) {
+	withHolderAge := func(age int64) *snapshot.AnnotatedSchema {
+		a := vacuumFixture("aging", 1_000_000, 0, nil)
+		a.Planner.DatabaseXid = 500_000_000
+		a.Planner.Tables[0].Sizing.RelfrozenXid = 10_000_000 // age 490M, 2.45x
+		a.Merged.Nodes[0].XminHorizon = &snapshot.XminHorizon{Holders: []snapshot.XminHolder{{
+			Kind: "backend", Source: "backend_xmin", Xmin: 100, Age: age,
+			State: "idle in transaction",
+		}}}
+		return a
+	}
+
+	f := findingFor(AnalyzeVacuumHealth(withHolderAge(200_000_000)), CodeFreezeAgeHigh)
+	if f == nil {
+		t.Fatal("expected a freeze finding")
+	}
+	if f.XminHolder == nil || f.XminHolder.Age != 200_000_000 {
+		t.Fatalf("a holder at freeze_max_age must attach, got %+v", f.XminHolder)
+	}
+	if !strings.Contains(f.Message, "the oldest xmin (age 200000000)") {
+		t.Errorf("message must name the holder, got: %s", f.Message)
+	}
+
+	f = findingFor(AnalyzeVacuumHealth(withHolderAge(199_999_999)), CodeFreezeAgeHigh)
+	if f == nil {
+		t.Fatal("expected a freeze finding")
+	}
+	if f.XminHolder != nil {
+		t.Errorf("a holder below freeze_max_age must not attach, got %+v", f.XminHolder)
+	}
+
+	noSection := vacuumFixture("aging", 1_000_000, 0, nil)
+	noSection.Planner.DatabaseXid = 500_000_000
+	noSection.Planner.Tables[0].Sizing.RelfrozenXid = 10_000_000
+	f = findingFor(AnalyzeVacuumHealth(noSection), CodeFreezeAgeHigh)
+	if f == nil {
+		t.Fatal("expected a freeze finding")
+	}
+	if f.XminHolder != nil {
+		t.Errorf("no horizon capture must leave the holder nil, got %+v", f.XminHolder)
+	}
+}
+
+// The multixact horizon is not exposed by these views, so mxid_age_high stays
+// holder-free even when an old xid holder is present.
+func TestAnalyzeVacuumHealth_MxidFindingGetsNoHolder(t *testing.T) {
+	a := vacuumFixture("aging_mxid", 1_000_000, 0, nil)
+	a.Planner.DatabaseMxid = 900_000_000
+	a.Planner.Tables[0].Sizing.RelminMxid = 10_000_000 // age 890M, >= 2x 400M
+	a.Merged.Nodes[0].XminHorizon = &snapshot.XminHorizon{Holders: []snapshot.XminHolder{{
+		Kind: "backend", Source: "backend_xmin", Xmin: 100, Age: 500_000_000,
+	}}}
+	f := findingFor(AnalyzeVacuumHealth(a), CodeMxidAgeHigh)
+	if f == nil {
+		t.Fatal("expected a multixact freeze finding")
+	}
+	if f.XminHolder != nil {
+		t.Errorf("mxid_age_high must not carry an xid holder, got %+v", f.XminHolder)
+	}
+}
+
+// Equal-xmin rows hold the horizon together, so the message counts them.
+func TestAnalyzeVacuumHealth_FreezeHolderSharedXmin(t *testing.T) {
+	a := vacuumFixture("aging", 1_000_000, 0, nil)
+	a.Planner.DatabaseXid = 500_000_000
+	a.Planner.Tables[0].Sizing.RelfrozenXid = 10_000_000
+	a.Merged.Nodes[0].XminHorizon = &snapshot.XminHorizon{Holders: []snapshot.XminHolder{
+		{Kind: "backend", Source: "backend_xid", Xmin: 100, Age: 200_000_000},
+		{Kind: "backend", Source: "backend_xmin", Xmin: 100, Age: 200_000_000},
+		{Kind: "backend", Source: "backend_xmin", Xmin: 100, Age: 200_000_000},
+	}}
+	f := findingFor(AnalyzeVacuumHealth(a), CodeFreezeAgeHigh)
+	if f == nil || f.XminHolder == nil {
+		t.Fatalf("expected an attached holder, got %+v", f)
+	}
+	if !strings.Contains(f.Message, "and 2 others at the same xmin") {
+		t.Errorf("message must count equal-xmin holders, got: %s", f.Message)
+	}
+}
+
 // Multixact wraparound mirrors the xid path: relminmxid age past
 // vacuum_multixact_failsafe_age (1.6B) surfaces a high finding naming relminmxid.
 func TestAnalyzeVacuumHealth_MultixactWraparoundImminent(t *testing.T) {

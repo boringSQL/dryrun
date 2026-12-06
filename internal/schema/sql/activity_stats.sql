@@ -99,3 +99,45 @@ SELECT num_timed, num_requested, stats_reset
 -- name: fetch-checkpointer-stats-legacy
 SELECT checkpoints_timed, checkpoints_req, stats_reset
   FROM pg_catalog.pg_stat_bgwriter
+
+-- name: fetch-xmin-holders
+-- Cluster-wide: an xid in any database holds the horizon. Per backend only the
+-- older of backend_xid / backend_xmin counts (tie: xid). pid <> pg_backend_pid():
+-- the capture transaction is REPEATABLE READ and always holds an xmin itself.
+-- inactive_since is PG17+; to_jsonb reads it as NULL where the column is absent,
+-- so this needs no version gate.
+SELECT kind, source, xmin_val AS xmin, xmin_age AS age, pid,
+       COALESCE(database, '') AS database, COALESCE(usename, '') AS usename,
+       COALESCE(application_name, '') AS application_name, COALESCE(state, '') AS state,
+       COALESCE(type, '') AS type, COALESCE(name, '') AS name, since
+  FROM (
+    SELECT 'backend' AS kind, h.src AS source,
+           h.x::text::int8 AS xmin_val, h.xmin_age::int8 AS xmin_age,
+           a.pid::int8 AS pid, a.datname::text AS database, a.usename::text AS usename,
+           a.application_name, a.state, a.backend_type AS type, NULL::text AS name,
+           a.xact_start AS since
+      FROM pg_catalog.pg_stat_activity a
+     CROSS JOIN LATERAL (
+           SELECT v.src, v.x, pg_catalog.age(v.x) AS xmin_age
+             FROM (VALUES ('backend_xid', a.backend_xid),
+                          ('backend_xmin', a.backend_xmin)) AS v(src, x)
+            WHERE v.x IS NOT NULL
+            ORDER BY pg_catalog.age(v.x) DESC, v.src
+            LIMIT 1) h
+     WHERE a.pid <> pg_catalog.pg_backend_pid()
+    UNION ALL
+    SELECT 'prepared', 'prepared_xid',
+           p.transaction::text::int8, pg_catalog.age(p.transaction)::int8,
+           NULL, p.database::text, p.owner::text, NULL, NULL, NULL, p.gid, p.prepared
+      FROM pg_catalog.pg_prepared_xacts p
+    UNION ALL
+    SELECT 'slot', 'slot_xmin', s.xmin::text::int8, pg_catalog.age(s.xmin)::int8,
+           NULL, s.database::text, NULL, NULL,
+           CASE WHEN s.active THEN 'active' ELSE 'inactive' END, s.slot_type,
+           s.slot_name::text,
+           (pg_catalog.to_jsonb(s) ->> 'inactive_since')::timestamptz
+      FROM pg_catalog.pg_replication_slots s
+     WHERE s.xmin IS NOT NULL
+  ) c
+ ORDER BY xmin_age DESC, kind, pid, name
+ LIMIT 10

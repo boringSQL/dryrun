@@ -515,6 +515,31 @@ type CheckpointerActivity struct {
 	StatsReset       *time.Time `json:"stats_reset,omitempty"`
 }
 
+// The oldest xmin at capture, one row per holder. Nil means the read failed or
+// predates this field; non-nil with no Holders means captured and none found.
+type XminHorizon struct {
+	Holders []XminHolder `json:"holders,omitempty"` // oldest first, capped at 10
+}
+
+// One process or object holding the xmin horizon. Several rows at the same xmin
+// are normal: a writer's xid, a REPEATABLE READ snapshot taken while it was open,
+// and a query that started meanwhile all pin it, and ending one does not move it.
+type XminHolder struct {
+	Kind   string `json:"kind"`   // backend | prepared | slot
+	Source string `json:"source"` // backend_xid | backend_xmin | prepared_xid | slot_xmin
+	Xmin   int64  `json:"xmin"`
+	Age    int64  `json:"age"` // age(xmin) at capture, in xids, not seconds
+
+	PID         *int64     `json:"pid,omitempty"`
+	Database    string     `json:"database,omitempty"`
+	User        string     `json:"user,omitempty"` // prepared: owner
+	Application string     `json:"application,omitempty"`
+	State       string     `json:"state,omitempty"` // slot: active | inactive
+	Type        string     `json:"type,omitempty"`  // backend_type, or slot_type
+	Name        string     `json:"name,omitempty"`  // slot name, or prepared gid
+	Since       *time.Time `json:"since,omitempty"` // xact_start | prepared | inactive_since (PG17+)
+}
+
 // Identifies the node that produced an ActivityStatsSnapshot
 type NodeIdentity struct {
 	Source    string    `json:"source"`
@@ -655,6 +680,7 @@ type (
 		ReplicationPeers       []ReplicationPeerActivity `json:"replication_peers,omitempty"`
 		ReplicationPeersReadOK *bool                     `json:"replication_peers_read_ok,omitempty"`
 		Checkpointer           *CheckpointerActivity     `json:"checkpointer,omitempty"`
+		XminHorizon            *XminHorizon              `json:"xmin_horizon,omitempty"`
 	}
 
 	// Before grouping, these are one queryid's counters. New fields must also go

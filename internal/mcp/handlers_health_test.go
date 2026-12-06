@@ -110,6 +110,55 @@ func TestHealthHandlers_OfflineSmoke(t *testing.T) {
 	})
 }
 
+// One flat entry per holder, tagged with the node it was captured on.
+func TestDetectXminHorizon_ListsHoldersWithNode(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	pid := int64(4242)
+	a := &schema.AnnotatedSchema{
+		Schema: &schema.SchemaSnapshot{PgVersion: "PostgreSQL 17.0", Database: "appdb", Timestamp: t0},
+		Merged: &schema.MergedActivity{Nodes: []schema.NodeActivity{{
+			Node: schema.NodeIdentity{Source: "primary", Timestamp: t0},
+			XminHorizon: &schema.XminHorizon{Holders: []schema.XminHolder{{
+				Kind: "backend", Source: "backend_xid", Xmin: 100, Age: 500, PID: &pid, User: "app",
+			}}},
+		}}},
+	}
+	c := serveOffline(t, NewOfflineServerAnnotated(a, lint.DefaultConfig()))
+
+	out := callTool(t, c, "detect", map[string]any{"kind": "xmin_horizon"})
+	assertContains(t, out, `"xmin_horizon"`)
+	assertContains(t, out, `"node": "primary"`)
+	assertContains(t, out, `"pid": 4242`)
+	assertContains(t, out, `"source": "backend_xid"`)
+}
+
+// "No capture in this snapshot" and "captured, none held it" are different
+// answers and must not collapse into one.
+func TestDetectXminHorizon_EmptyNotes(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	snap := &schema.SchemaSnapshot{PgVersion: "PostgreSQL 17.0", Database: "appdb", Timestamp: t0}
+
+	t.Run("not_measured", func(t *testing.T) {
+		a := &schema.AnnotatedSchema{Schema: snap}
+		c := serveOffline(t, NewOfflineServerAnnotated(a, lint.DefaultConfig()))
+		out := callTool(t, c, "detect", map[string]any{"kind": "xmin_horizon"})
+		assertContains(t, out, "not_measured")
+	})
+
+	t.Run("measured_empty", func(t *testing.T) {
+		a := &schema.AnnotatedSchema{
+			Schema: snap,
+			Merged: &schema.MergedActivity{Nodes: []schema.NodeActivity{{
+				Node:        schema.NodeIdentity{Source: "primary", Timestamp: t0},
+				XminHorizon: &schema.XminHorizon{},
+			}}},
+		}
+		c := serveOffline(t, NewOfflineServerAnnotated(a, lint.DefaultConfig()))
+		out := callTool(t, c, "detect", map[string]any{"kind": "xmin_horizon"})
+		assertContains(t, out, "No xmin holders at capture")
+	})
+}
+
 // The whole point of §6 is that a giant result set degrades gracefully instead
 // of dumping the entire database into the model's context. This pins the full
 // truncation contract for a single detect category at the boundary where it

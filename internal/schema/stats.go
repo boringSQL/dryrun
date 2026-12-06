@@ -112,6 +112,7 @@ func CaptureActivityStats(ctx context.Context, pool Querier, schemaRefHash, sour
 		ReplicationPeers:       peers,
 		ReplicationPeersReadOK: &peersOK,
 		Checkpointer:           fetchCheckpointerActivity(ctx, pool),
+		XminHorizon:            fetchXminHorizon(ctx, pool),
 	}
 	snap.ContentHash = ComputeActivityContentHash(snap)
 	return snap, nil
@@ -561,6 +562,29 @@ func fetchReplicationSlots(ctx context.Context, pool Querier) ([]ReplicationSlot
 		return nil, false
 	}
 	return slots, true
+}
+
+// Oldest xmin holders, best-effort like the slots and peers above. nil on read
+// failure; non-nil with no holders means the read worked and nothing held it.
+func fetchXminHorizon(ctx context.Context, pool Querier) *XminHorizon {
+	rows, err := pool.Query(ctx, q("fetch-xmin-holders"))
+	if err != nil {
+		slog.Debug("xmin holders unavailable; capturing without them", "error", err)
+		return nil
+	}
+
+	holders, err := scanAll(rows, func(r pgx.Rows) (XminHolder, error) {
+		var h XminHolder
+		return h, r.Scan(
+			&h.Kind, &h.Source, &h.Xmin, &h.Age, &h.PID,
+			&h.Database, &h.User, &h.Application, &h.State, &h.Type, &h.Name, &h.Since,
+		)
+	})
+	if err != nil {
+		slog.Debug("xmin holders unavailable; capturing without them", "error", err)
+		return nil
+	}
+	return &XminHorizon{Holders: holders}
 }
 
 // No version probe: pg_stat_replication predates every supported major. The

@@ -55,6 +55,10 @@ type (
 		// Action is the copy-pasteable remedy statement when one exists (e.g. the
 		// ALTER TABLE ... SET (...) for default-knobs); Message stays the prose why.
 		Action string `json:"action,omitempty"`
+		// XminHolder is the oldest xmin at capture when it is old enough to explain
+		// a freeze finding. Nil when the capture carried no horizon or the horizon
+		// is younger than the anti-wraparound trigger.
+		XminHolder *snapshot.XminHolder `json:"xmin_holder,omitempty"`
 	}
 
 	// Wire shape (incl. nested types) served as detect kind=vacuum_health under a
@@ -352,9 +356,17 @@ func analyzeTable(a *snapshot.AnnotatedSchema, t *snapshot.Table, defaults Autov
 			vh.FreezeProgress = float64(age) / float64(freezeMaxAge)
 		}
 		if sev := freezeSeverity(age, freezeMaxAge, defaults.FailsafeAge); sev != "" {
-			vh.add(CodeFreezeAgeHigh, sev,
-				freezeMessage("relfrozenxid", "autovacuum_freeze_max_age", "vacuum_failsafe_age",
-					age, freezeMaxAge, defaults.FailsafeAge))
+			msg := freezeMessage("relfrozenxid", "autovacuum_freeze_max_age", "vacuum_failsafe_age",
+				age, freezeMaxAge, defaults.FailsafeAge)
+			var holder *snapshot.XminHolder
+			if hz := a.PrimaryXminHorizon(); hz != nil {
+				if h := hz.Oldest(); h != nil && h.Age >= freezeMaxAge {
+					holder = h
+					msg += "; " + freezeHolderNote(hz, h)
+				}
+			}
+			vh.Findings = append(vh.Findings, VacuumFinding{Code: CodeFreezeAgeHigh, Severity: sev, Message: msg, XminHolder: holder})
+			vh.Recommendations = append(vh.Recommendations, msg)
 		}
 	}
 
@@ -492,6 +504,16 @@ func freezeMessage(ageName, maxName, failsafeName string, age, maxAge, failsafeA
 	return fmt.Sprintf("%s age is %d, %.1fx %s (%d) and not being frozen; the anti-wraparound "+
 		"autovacuum isn't keeping up",
 		ageName, age, float64(age)/float64(maxAge), maxName, maxAge)
+}
+
+// freezeHolderNote names the horizon. Equal-xmin rows hold it together, so the
+// sentence says how many there are rather than implying one backend is the fix.
+func freezeHolderNote(hz *snapshot.XminHorizon, h *snapshot.XminHolder) string {
+	note := fmt.Sprintf("the oldest xmin (age %d) is held by %s", h.Age, h.Describe())
+	if n := hz.Shared(h.Xmin); n > 1 {
+		note += fmt.Sprintf(" and %d others at the same xmin", n-1)
+	}
+	return note + "; see detect kind=xmin_horizon"
 }
 
 func suggestedVacuumKnobs(reltuples float64) (vacSF float64, vacThresh int64, azSF float64, azThresh int64) {

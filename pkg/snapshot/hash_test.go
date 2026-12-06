@@ -371,6 +371,20 @@ func TestActivityContentHash_IncludesDatabaseScopedFields(t *testing.T) {
 	if ComputeActivityContentHash(withPeersCheckedEmpty) == baseHash {
 		t.Error("ReplicationPeersReadOK alone (zero peers, but checked) did not affect the content hash")
 	}
+
+	withXmin := base()
+	withXmin.XminHorizon = &XminHorizon{Holders: []XminHolder{
+		{Kind: "backend", Source: "backend_xid", Xmin: 100, Age: 10},
+	}}
+	if ComputeActivityContentHash(withXmin) == baseHash {
+		t.Error("XminHorizon field change did not affect the content hash")
+	}
+
+	withXminCheckedEmpty := base()
+	withXminCheckedEmpty.XminHorizon = &XminHorizon{}
+	if ComputeActivityContentHash(withXminCheckedEmpty) == baseHash {
+		t.Error("XminHorizon checked with zero holders did not affect the content hash")
+	}
 }
 
 func TestActivityContentHash_NilAndEmptyReplicationPeersHashIdentically(t *testing.T) {
@@ -406,6 +420,7 @@ func TestActivityContentHash_NilAndEmptyReplicationSlotsHashIdentically(t *testi
 func TestActivityContentHash_ReproducibleFromPayload(t *testing.T) {
 	readOK := true
 	resetAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	pid := int64(4242)
 	original := &ActivityStatsSnapshot{
 		SchemaRefHash: "sref",
 		Node:          NodeIdentity{Source: "primary"},
@@ -416,6 +431,12 @@ func TestActivityContentHash_ReproducibleFromPayload(t *testing.T) {
 		},
 		ReplicationSlotsReadOK: &readOK,
 		Checkpointer:           &CheckpointerActivity{CheckpointsTimed: 5, CheckpointsReq: 1, View: "pg_stat_bgwriter"},
+		XminHorizon: &XminHorizon{Holders: []XminHolder{{
+			Kind: "backend", Source: "backend_xmin", Xmin: 700, Age: 42,
+			PID: &pid, Database: "appdb", User: "app",
+			Application: "sidekiq", State: "idle in transaction", Type: "client backend",
+			Since: &resetAt,
+		}}},
 	}
 	want := ComputeActivityContentHash(original)
 

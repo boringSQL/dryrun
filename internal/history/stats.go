@@ -336,7 +336,9 @@ func (s *Store) GetAnnotated(ctx context.Context, key SnapshotKey, at SnapshotRe
 		// PrimaryActivity read the first entry per label
 		add := func(r schema.ActivityStatsSnapshot) {
 			tables, indexes := schema.RollUpPartitionActivity(snap, r.Tables, r.Indexes)
-			nodes = append(nodes, schema.NodeActivity{Node: r.Node, Tables: tables, Indexes: indexes})
+			nodes = append(nodes, schema.NodeActivity{
+				Node: r.Node, Tables: tables, Indexes: indexes, XminHorizon: r.XminHorizon,
+			})
 		}
 		for i := range acts {
 			// best-effort: without them the label keeps its newest row

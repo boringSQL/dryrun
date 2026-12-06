@@ -171,6 +171,7 @@ func TestToolsRegistration_StructuredContentPresent(t *testing.T) {
 		{"check_migration", "check_migration", map[string]any{"ddl": "ALTER TABLE users ADD COLUMN phone TEXT"}},
 		{"detect", "detect", nil},
 		{"detect_vacuum_health", "detect", map[string]any{"kind": "vacuum_health"}},
+		{"detect_xmin_horizon", "detect", map[string]any{"kind": "xmin_horizon"}},
 		{"lint_schema", "lint_schema", nil},
 	}
 

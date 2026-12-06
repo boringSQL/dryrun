@@ -66,6 +66,8 @@ Each capture also records which server answered — `pg_postmaster_start_time()`
 
 Each activity row also carries four database-scoped, best-effort sections, independent of any table: `pg_stat_database` counters for the connected database (deadlocks, temp spill, commit/rollback volume, buffer hit ratio, conflicts, checksum failures), `pg_replication_slots` (per-slot activity and WAL retention risk; `safe_wal_size` is null under the default `max_slot_wal_keep_size`, and snapshots captured from servers older than PG13 lack `wal_status`), `pg_stat_replication` peers (application_name, client_addr, state, sync_state, LSN positions, and lag), and checkpoint counters normalized from `pg_stat_checkpointer` (PG17+) or `pg_stat_bgwriter` (older). All four are CLUSTER facts riding a per-node, per-database document — a multi-database cluster reports identical checkpoint counters once per tracked database, a standby's own replication-slot list is normally empty (its slots, if any, live on the primary), and peers are normally empty on a standby unless it is itself feeding further standbys via cascading replication. A read failure on any of the four leaves it absent on the wire, never a substitute zero.
 
+A fifth, cluster-wide section records the oldest xmin holders: `pg_stat_activity` xids and snapshots, prepared transactions, and physical slots. Best-effort like the four above, and repeated per database in a multi-database capture.
+
 The peer section is captured on both primaries and standbys; the lag reference LSN is chosen in SQL by `pg_is_in_recovery()` — `pg_current_wal_lsn()` on a primary, `pg_last_wal_receive_lsn()` on a standby — so cascading replicas are visible without aborting the capture. Lag fields are NULL for an idle standby that has not sent a recent replay message, and state/LSN fields are NULL for a `state='backup'` walsender (a running `pg_basebackup`), so a nil field always means "unknown", never "no lag". The `pg_read_all_stats` role is required for full peer visibility; without it `pg_stat_replication` still returns one row per walsender but with every column NULL except `pid`, which dryrun records as rows with an empty `application_name` and all other fields absent. So `replication_peers_read_ok=true` with a list of such blank rows signals missing privilege, while a genuinely empty list means no standbys. To join peer rows to `describe_table` / `detect` node breakdowns, set each replica's `--label` to its `application_name` (the `primary_conninfo` setting on the replica). Peer rows also carry `client_addr` (replica IP or NULL for Unix sockets); that is infrastructure metadata, not table data, and is not routed through the column-oriented data-masking policy.
 
 Activity dumps are small (single-digit MB) and safe for cron. See [Automating collection](#automating-collection).
@@ -113,6 +115,7 @@ detect(kind = "anomalies")
 detect(kind = "bloated_indexes")
 detect(kind = "bloated_tables")
 detect(kind = "vacuum_health")
+detect(kind = "xmin_horizon")
 ```
 
 **stale_stats** finds tables where `ANALYZE` hasn't run recently, broken down by node (7-day threshold):
@@ -145,6 +148,20 @@ Seq scan imbalance:
 ### detect kind=vacuum_health
 
 Reports only tables with an autovacuum concern; a table with nothing wrong does not appear. Analysis uses aggregated dead tuple counts but primary-only vacuum timestamps. Replicas don't run autovacuum, so their timestamps are always null. Using dead tuple counts from all nodes and vacuum timing from the primary gives accurate distance-to-trigger calculations.
+
+A `freeze_age_high` finding names the primary's oldest xmin holder when it is at least `autovacuum_freeze_max_age` old, and points at `detect kind=xmin_horizon`; a younger horizon cannot explain the finding.
+
+### detect kind=xmin_horizon
+
+Vacuum can't remove or freeze past the oldest xmin held by a transaction, a prepared transaction, or a physical slot whose standby runs `hot_standby_feedback`. The check lists those holders, oldest first, tagged with their node:
+
+```
+Xmin horizon (oldest first):
+  primary  age 1204331008  idle in transaction backend pid 4242 (user app, application sidekiq) since 2026-12-05 22:00
+  primary  age  980000000  prepared transaction "batch-17" (owner etl)
+```
+
+`age` is in transaction IDs, not seconds. Rows are cluster-wide and may name sessions in other databases. Equal xmin rows hold the horizon together — a writer's xid, a snapshot taken while it was open, a query that started meanwhile — and all must end; the list cannot pick one. `pid` is capture-time; verify before terminating. A backend's empty `state` means the capture role lacks `pg_read_all_stats`. On a standby a holder delays replay, not vacuum. Not part of `kind=all`; ignores `schema=`/`table=`.
 
 ## Practical scenarios
 

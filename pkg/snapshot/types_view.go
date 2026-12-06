@@ -1,5 +1,11 @@
 package snapshot
 
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
 // Not persisted: in-memory join of one SchemaSnapshot, one PlannerStatsSnapshot
 // and N ActivityStatsSnapshot rows sharing the same schema_ref_hash
 type AnnotatedSchema struct {
@@ -29,9 +35,72 @@ func (m *MergedActivity) LabelRepeats(source string) bool {
 }
 
 type NodeActivity struct {
-	Node    NodeIdentity
-	Tables  []TableActivityEntry
-	Indexes []IndexActivityEntry
+	Node        NodeIdentity
+	Tables      []TableActivityEntry
+	Indexes     []IndexActivityEntry
+	XminHorizon *XminHorizon
+}
+
+// Oldest is the first holder; the capture keeps them oldest first.
+func (h *XminHorizon) Oldest() *XminHolder {
+	if h == nil || len(h.Holders) == 0 {
+		return nil
+	}
+	return &h.Holders[0]
+}
+
+// Shared counts holders at the same xmin, the one asked about included.
+func (h *XminHorizon) Shared(xmin int64) int {
+	n := 0
+	if h == nil {
+		return 0
+	}
+	for i := range h.Holders {
+		if h.Holders[i].Xmin == xmin {
+			n++
+		}
+	}
+	return n
+}
+
+// Describe renders a holder for the vacuum finding sentence. A backend's State
+// is empty without pg_read_all_stats; a slot's is always set by the capture.
+func (h *XminHolder) Describe() string {
+	if h == nil {
+		return ""
+	}
+	since := ""
+	if h.Since != nil {
+		since = " since " + h.Since.UTC().Format("2006-01-02 15:04")
+	}
+	switch h.Kind {
+	case "slot":
+		return fmt.Sprintf("%s slot %q%s", h.State, h.Name, since)
+	case "prepared":
+		out := fmt.Sprintf("prepared transaction %q", h.Name)
+		if h.User != "" {
+			out += " (owner " + h.User + ")"
+		}
+		return out + since
+	}
+	out := "backend"
+	if h.State != "" {
+		out = h.State + " backend"
+	}
+	var bits []string
+	if h.PID != nil {
+		bits = append(bits, "pid "+strconv.FormatInt(*h.PID, 10))
+	}
+	if h.User != "" {
+		bits = append(bits, "user "+h.User)
+	}
+	if h.Application != "" {
+		bits = append(bits, "application "+h.Application)
+	}
+	if len(bits) > 0 {
+		out += " " + strings.Join(bits, ", ")
+	}
+	return out + since
 }
 
 func (a *AnnotatedSchema) SizingFor(q QualifiedName) *TableSizing {
@@ -142,6 +211,28 @@ func (a *AnnotatedSchema) PrimaryActivity(q QualifiedName) *TableActivity {
 			if fallback == nil {
 				fallback = &n.Tables[j].Activity
 			}
+		}
+	}
+	return fallback
+}
+
+// PrimaryXminHorizon is the first non-standby node's horizon; a standby holder
+// delays replay, not vacuum.
+func (a *AnnotatedSchema) PrimaryXminHorizon() *XminHorizon {
+	if a == nil || a.Merged == nil {
+		return nil
+	}
+	var fallback *XminHorizon
+	for i := range a.Merged.Nodes {
+		n := &a.Merged.Nodes[i]
+		if n.XminHorizon == nil {
+			continue
+		}
+		if !n.Node.IsStandby {
+			return n.XminHorizon
+		}
+		if fallback == nil {
+			fallback = n.XminHorizon
 		}
 	}
 	return fallback

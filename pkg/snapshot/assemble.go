@@ -12,9 +12,10 @@ func AssembleAnnotated(schema *SchemaSnapshot, planner *PlannerStatsSnapshot, ac
 		for i := range acts {
 			tables, indexes := RollUpPartitionActivity(schema, acts[i].Tables, acts[i].Indexes)
 			nodes[i] = NodeActivity{
-				Node:    acts[i].Node,
-				Tables:  tables,
-				Indexes: indexes,
+				Node:        acts[i].Node,
+				Tables:      tables,
+				Indexes:     indexes,
+				XminHorizon: acts[i].XminHorizon,
 			}
 		}
 		out.Merged = &MergedActivity{Nodes: nodes}
