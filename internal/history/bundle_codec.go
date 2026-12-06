@@ -7,6 +7,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/boringsql/dryrun/internal/schema"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 // wire format is JSON+zstd; keep encode/decode here so every backend emits identical bytes
@@ -60,6 +61,7 @@ type (
 		Query           map[string]*leanQueryStats                 `json:"query,omitempty"`
 		ActivityMembers map[string][]*schema.ActivityStatsSnapshot `json:"activity_members,omitempty"`
 		QueryMembers    map[string][]*leanQueryStats               `json:"query_members,omitempty"`
+		Summaries       []*snapshot.StreamSummary                  `json:"summaries,omitempty"`
 	}
 	// shadowed fields are not decoded
 	leanPlanner struct {
@@ -87,7 +89,7 @@ func decodeLeanBundle(raw []byte) (*Bundle, error) {
 	if err := json.Unmarshal(plain, &l); err != nil {
 		return nil, fmt.Errorf("parse bundle: %w", err)
 	}
-	b := &Bundle{Schema: l.Schema, Activity: l.Activity, ActivityMembers: l.ActivityMembers}
+	b := &Bundle{Schema: l.Schema, Activity: l.Activity, ActivityMembers: l.ActivityMembers, Summaries: l.Summaries}
 	if b.Activity == nil {
 		b.Activity = map[string]*schema.ActivityStatsSnapshot{}
 	}

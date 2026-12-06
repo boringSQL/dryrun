@@ -11,9 +11,9 @@ import (
 // tests can pin how often a sync really goes to disk / registry / bucket.
 type countingBackend struct {
 	bundleBackend
-	lists, saves int
-	listErr      error // returned once, then cleared
-	saveErr      error
+	lists, saves, loads int
+	listErr             error // returned once, then cleared
+	saveErr             error
 }
 
 func (c *countingBackend) list(ctx context.Context, key SnapshotKey) ([]listedBundle, error) {
@@ -35,6 +35,11 @@ func (c *countingBackend) save(ctx context.Context, key SnapshotKey, b *Bundle) 
 		return c.saveErr
 	}
 	return c.bundleBackend.save(ctx, key, b)
+}
+
+func (c *countingBackend) load(ctx context.Context, key SnapshotKey, schemaRefHash string) (*Bundle, bool, error) {
+	c.loads++
+	return c.bundleBackend.load(ctx, key, schemaRefHash)
 }
 
 func countingFsStore(t *testing.T) (*bundleStore, *countingBackend) {

@@ -3,8 +3,10 @@ package history
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/boringsql/dryrun/internal/schema"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 // The bundle codec is the single chokepoint where a Bundle becomes bytes and
@@ -36,6 +38,11 @@ func fullBundle() *Bundle {
 		Query: map[string]*schema.QueryStatsSnapshot{
 			"primary": queryStatsFixture("schema-hash-abc123", "query-hash-primary", "primary"),
 			"replica": queryStatsFixture("schema-hash-abc123", "query-hash-replica", "replica"),
+		},
+		Summaries: []*snapshot.StreamSummary{
+			{Kind: "planner", SchemaRef: "schema-hash-abc123", ContentHash: "planner-hash-def456",
+				TakenAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
+				Version: snapshot.SummaryVersion, Planner: &snapshot.PlannerSummary{More: 2}},
 		},
 	}
 }

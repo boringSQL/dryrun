@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/boringsql/dryrun/internal/schema"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 // distinct named types so the compiler catches accidental swaps
@@ -233,4 +234,7 @@ type SnapshotStore interface {
 	// Empty for a label not declared a pool, so a restart never drags its old
 	// server along.
 	ListPoolMembers(ctx context.Context, key SnapshotKey, kind SnapshotKind) ([]SnapshotSummary, error)
+	// summaries are a cache over stored rows; a missing entry is never an error
+	PutSummaries(ctx context.Context, key SnapshotKey, summaries []*snapshot.StreamSummary) error
+	ListSummaries(ctx context.Context, key SnapshotKey, rng TimeRange) ([]*snapshot.StreamSummary, error)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/boringsql/dryrun/internal/schema"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 // bundleBackend is the transport seam under bundleStore. A backend only reads
@@ -58,6 +59,8 @@ type Bundle struct {
 	// label's newest row, which is all an older dryrun reads
 	ActivityMembers map[string][]*schema.ActivityStatsSnapshot `json:"activity_members,omitempty"`
 	QueryMembers    map[string][]*schema.QueryStatsSnapshot    `json:"query_members,omitempty"`
+	// one entry per canonical row; pruned on every save so a replay stays bounded
+	Summaries []*snapshot.StreamSummary `json:"summaries,omitempty"`
 }
 
 var (
@@ -122,6 +125,8 @@ func (s *bundleStore) putSchema(ctx context.Context, key SnapshotKey, snap *sche
 		}
 		// overwrite the same versioned bundle, not a new twin
 		incoming.Timestamp = existing.Schema.Timestamp
+		// the payload changed under one hash; a cached summary describes the old body
+		existing.Summaries = dropSummaryKind(existing.Summaries, KindSchema.String())
 	}
 	existing.Schema = &incoming
 	if err := s.save(ctx, key, existing); err != nil {
@@ -131,7 +136,21 @@ func (s *bundleStore) putSchema(ctx context.Context, key SnapshotKey, snap *sche
 }
 
 // save clears the key's cache even on error, since a failed save may have written.
+// Summaries whose row is no longer in the bundle are dropped, which is what keeps
+// a replay from accumulating bodies for rows the destination overwrote, and they
+// are sorted canonically so the same set encodes to the same bytes for OCI dedup.
 func (s *bundleStore) save(ctx context.Context, key SnapshotKey, b *Bundle) error {
+	pruneBundleSummaries(b)
+	sort.Slice(b.Summaries, func(i, j int) bool {
+		a, c := b.Summaries[i], b.Summaries[j]
+		if a.Kind != c.Kind {
+			return a.Kind < c.Kind
+		}
+		if a.Node != c.Node {
+			return a.Node < c.Node
+		}
+		return a.ContentHash < c.ContentHash
+	})
 	err := s.backend.save(ctx, key, b)
 	s.cacheMu.Lock()
 	delete(s.cache, key)
@@ -388,6 +407,177 @@ func (s *bundleStore) ListPoolMembers(ctx context.Context, key SnapshotKey, kind
 			func(q *schema.QueryStatsSnapshot) string { return q.SchemaRefHash }), nil
 	}
 	return nil, fmt.Errorf("%s is not a per-node stream", kind)
+}
+
+// PutSummaries loads each affected bundle once, applies the batch and saves it
+// once: a summary batch can touch twenty-megabyte bundles, so per-row
+// read-modify-write would make a sync re-upload them many times.
+func (s *bundleStore) PutSummaries(ctx context.Context, key SnapshotKey, summaries []*snapshot.StreamSummary) error {
+	grouped := make(map[string][]*snapshot.StreamSummary)
+	for _, ss := range summaries {
+		if ss == nil {
+			continue
+		}
+		grouped[ss.SchemaRef] = append(grouped[ss.SchemaRef], ss)
+	}
+	if len(grouped) == 0 {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for ref, batch := range grouped {
+		b, ok, err := s.backend.load(ctx, key, ref)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			// a summary caches a stored row; no bundle, nothing to cache
+			continue
+		}
+		changed := false
+		for _, ss := range batch {
+			if bundleHasRow(b, ss) {
+				changed = mergeBundleSummary(b, ss) || changed
+			}
+		}
+		if !changed && !pruneBundleSummaries(b) {
+			continue
+		}
+		if err := s.save(ctx, key, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *bundleStore) ListSummaries(ctx context.Context, key SnapshotKey, rng TimeRange) ([]*snapshot.StreamSummary, error) {
+	l, err := s.bundles(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	var out []*snapshot.StreamSummary
+	for _, b := range l.bundles {
+		for _, ss := range b.Summaries {
+			if ss != nil && inRange(ss.TakenAt, rng) {
+				// cached bundles are shared; the struct is copied but the body
+				// pointers still alias the cache, so callers must not mutate them
+				cp := *ss
+				out = append(out, &cp)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].TakenAt.Equal(out[j].TakenAt) {
+			return out[i].TakenAt.After(out[j].TakenAt)
+		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		if out[i].Node != out[j].Node {
+			return out[i].Node < out[j].Node
+		}
+		return out[i].ContentHash < out[j].ContentHash
+	})
+	return out, nil
+}
+
+// mergeBundleSummary replaces an entry when the incoming version is newer, or
+// the same version carries a strictly newer source. Equal version and source is
+// deduped, so a laptop recompute cannot clobber the destination's canonical body.
+// A missing SourceAt compares as TakenAt, matching the local store.
+func mergeBundleSummary(b *Bundle, ss *snapshot.StreamSummary) bool {
+	source := ss.SourceAt
+	if source.IsZero() {
+		source = ss.TakenAt
+	}
+	for i, cur := range b.Summaries {
+		if cur == nil || cur.Kind != ss.Kind || cur.Node != ss.Node || cur.ContentHash != ss.ContentHash {
+			continue
+		}
+		curSource := cur.SourceAt
+		if curSource.IsZero() {
+			curSource = cur.TakenAt
+		}
+		if ss.Version > cur.Version || (ss.Version == cur.Version && source.After(curSource)) {
+			b.Summaries[i] = ss
+			return true
+		}
+		return false
+	}
+	b.Summaries = append(b.Summaries, ss)
+	return true
+}
+
+func dropSummaryKind(summaries []*snapshot.StreamSummary, kind string) []*snapshot.StreamSummary {
+	kept := summaries[:0]
+	for _, ss := range summaries {
+		if ss == nil || ss.Kind != kind {
+			kept = append(kept, ss)
+		}
+	}
+	return kept
+}
+
+// pruneBundleSummaries keeps only entries whose full (kind, node, hash) tuple
+// still exists in the bundle; the hash alone would keep a sibling's body alive.
+func pruneBundleSummaries(b *Bundle) bool {
+	if len(b.Summaries) == 0 {
+		return false
+	}
+	kept := make([]*snapshot.StreamSummary, 0, len(b.Summaries))
+	for _, ss := range b.Summaries {
+		if ss != nil && bundleHasRow(b, ss) {
+			kept = append(kept, ss)
+		}
+	}
+	if len(kept) == len(b.Summaries) {
+		return false
+	}
+	b.Summaries = kept
+	return true
+}
+
+func bundleHasRow(b *Bundle, ss *snapshot.StreamSummary) bool {
+	switch ss.Kind {
+	case KindSchema.String():
+		return b.Schema != nil && b.Schema.ContentHash == ss.ContentHash
+	case KindPlanner.String():
+		return b.Planner != nil && b.Planner.ContentHash == ss.ContentHash
+	case KindActivity.String():
+		return hasNodeRow(b.Activity, b.ActivityMembers, ss.Node, ss.ContentHash,
+			func(a *schema.ActivityStatsSnapshot) string {
+				if a == nil {
+					return ""
+				}
+				return a.ContentHash
+			})
+	case KindQuery.String():
+		return hasNodeRow(b.Query, b.QueryMembers, ss.Node, ss.ContentHash,
+			func(q *schema.QueryStatsSnapshot) string {
+				if q == nil {
+					return ""
+				}
+				return q.ContentHash
+			})
+	}
+	return false
+}
+
+func hasNodeRow[T any](heads map[string]T, members map[string][]T, label, hash string, hashOf func(T) string) bool {
+	if hash == "" {
+		return false
+	}
+	if v, ok := heads[label]; ok && hashOf(v) == hash {
+		return true
+	}
+	for _, v := range members[label] {
+		if hashOf(v) == hash {
+			return true
+		}
+	}
+	return false
 }
 
 // per-bundle summaries for one kind; shared by every backend so they report identically
