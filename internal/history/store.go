@@ -534,6 +534,25 @@ func (s *Store) migrate() error {
 			attempted_at TEXT NOT NULL,
 			PRIMARY KEY (project_id, database_id, node_label, stream)
 		);
+
+		CREATE TABLE IF NOT EXISTS stream_summaries (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id      TEXT NOT NULL,
+			database_id     TEXT NOT NULL,
+			kind            TEXT NOT NULL,
+			node_label      TEXT NOT NULL DEFAULT '',
+			schema_ref_hash TEXT NOT NULL,
+			content_hash    TEXT NOT NULL,
+			taken_at        TEXT NOT NULL,
+			source_at       TEXT NOT NULL,
+			summary_version INTEGER NOT NULL,
+			computed_at     TEXT NOT NULL,
+			summary_json    TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS stream_summaries_by_row
+			ON stream_summaries(project_id, database_id, kind, node_label, content_hash);
+		CREATE INDEX IF NOT EXISTS stream_summaries_by_key_taken_at
+			ON stream_summaries(project_id, database_id, taken_at);
 	`)
 	if err != nil {
 		return fmt.Errorf("migration failed: %w", err)
@@ -762,6 +781,9 @@ func (s *Store) putSchema(ctx context.Context, key SnapshotKey, snap *schema.Sch
 		if n, err := res.RowsAffected(); err == nil && n == 0 {
 			return PutDeduped, nil
 		}
+		// The digest omits fields the refreshed payload can change; a cached
+		// summary for this hash is now stale.
+		s.invalidateSchemaSummary(ctx, key, snap.ContentHash)
 		slog.Info("snapshot refreshed", "hash", snap.ContentHash, "project", pid, "database", did)
 		return PutInserted, nil
 	}
@@ -1139,6 +1161,10 @@ func (s *Store) deleteStatsRow(ctx context.Context, key SnapshotKey, snap Snapsh
 	if n == 0 {
 		return DeletedSnapshot{}, fmt.Errorf("%w (id %d)", ErrSnapshotNotFound, snap.ID)
 	}
+	if err := deleteStatsSummary(ctx, s.db, key, snap.Kind, snap.ContentHash, snap.Timestamp); err != nil {
+		slog.Warn("could not delete stream summary", "kind", snap.Kind.String(),
+			"hash", snap.ContentHash, "err", err)
+	}
 	slog.Info("snapshot deleted", "kind", snap.Kind.String(), "hash", snap.ContentHash,
 		"project", pid, "database", did)
 	return DeletedSnapshot{Snapshot: snap}, nil
@@ -1205,6 +1231,9 @@ func (s *Store) DeleteSchemaSnapshot(ctx context.Context, key SnapshotKey, snap 
 		out.ActivityRemoved, _ = ar.RowsAffected()
 		out.QueryStatsRemoved, _ = qr.RowsAffected()
 		out.Cascaded = true
+		if err := deleteSchemaSummaries(ctx, tx, key, hash); err != nil {
+			slog.Warn("could not delete stream summaries for schema", "hash", hash, "err", err)
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

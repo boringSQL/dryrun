@@ -73,6 +73,7 @@ func (s *Store) Prune(ctx context.Context, key SnapshotKey, opts PruneOptions) (
 		out.BytesFreed += bytes
 	}
 
+	s.pruneOrphanSummaries(ctx, key)
 	return out, nil
 }
 
