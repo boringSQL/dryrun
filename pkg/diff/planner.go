@@ -29,6 +29,13 @@ type (
 
 	// stats deltas reuse the sizing shape, just a different metric set
 	StatDelta = SizingDelta
+
+	// One object's movers; Peak is the sort key, +Inf for newly-present objects.
+	MoverGroup struct {
+		Ref  ObjectRef
+		Rows []SizingDelta
+		Peak float64
+	}
 )
 
 // planner payloads carry no OID, so identity is qualified-name keyed.
@@ -338,8 +345,8 @@ func RenderPlannerConsole(w io.Writer, env *SnapshotDiff, minPct float64) {
 		fmt.Fprintln(w, "  no changes")
 		return
 	}
-	sizing := plannerMovers(env.Planner.Sizing, minPct)
-	stats := plannerMovers(env.Planner.Stats, minPct)
+	sizing := MoverGroups(env.Planner.Sizing, minPct)
+	stats := MoverGroups(env.Planner.Stats, minPct)
 	if len(sizing)+len(stats) == 0 {
 		fmt.Fprintf(w, "  no movers ≥ %g%%\n", minPct)
 		return
@@ -352,24 +359,18 @@ func RenderPlannerConsole(w io.Writer, env *SnapshotDiff, minPct float64) {
 	}
 }
 
-func renderSizingGroups(w io.Writer, groups []sizingGroup) {
+func renderSizingGroups(w io.Writer, groups []MoverGroup) {
 	for _, g := range groups {
-		fmt.Fprintf(w, "~ %s %s\n", g.ref.Kind, g.ref.Qualified())
-		for _, r := range g.rows {
+		fmt.Fprintf(w, "~ %s %s\n", g.Ref.Kind, g.Ref.Qualified())
+		for _, r := range g.Rows {
 			fmt.Fprintf(w, "    %s\n", describeSizing(r))
 		}
 	}
 }
 
-type sizingGroup struct {
-	ref  ObjectRef
-	rows []SizingDelta
-	peak float64 // sort key; +Inf for newly-present objects
-}
-
-func plannerMovers(rows []SizingDelta, minPct float64) []sizingGroup {
+func MoverGroups(rows []SizingDelta, minPct float64) []MoverGroup {
 	idx := make(map[string]int)
-	var groups []sizingGroup
+	var groups []MoverGroup
 	for _, r := range rows {
 		if r.Delta == 0 || (r.Pct != nil && math.Abs(*r.Pct) < minPct) {
 			continue
@@ -383,14 +384,14 @@ func plannerMovers(rows []SizingDelta, minPct float64) []sizingGroup {
 		if !ok {
 			i = len(groups)
 			idx[k] = i
-			groups = append(groups, sizingGroup{ref: r.Identity})
+			groups = append(groups, MoverGroup{Ref: r.Identity})
 		}
-		groups[i].rows = append(groups[i].rows, r)
-		if mag > groups[i].peak {
-			groups[i].peak = mag
+		groups[i].Rows = append(groups[i].Rows, r)
+		if mag > groups[i].Peak {
+			groups[i].Peak = mag
 		}
 	}
-	sort.SliceStable(groups, func(i, j int) bool { return groups[i].peak > groups[j].peak })
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Peak > groups[j].Peak })
 	return groups
 }
 
