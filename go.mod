@@ -63,6 +63,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
-
-// Local checkout until v0.1.0 is on the remote; drop this once it is pushed.
-replace github.com/boringsql/stuntdb => ../stuntdb
