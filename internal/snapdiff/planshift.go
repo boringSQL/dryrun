@@ -31,7 +31,7 @@ func PlanShiftsForPair(ctx context.Context, store *history.Store, key history.Sn
 	}
 
 	// a rotating label pairs the newer capture with its own server's earlier one
-	baseFrom, note, refusal, err := poolBaseline(ctx, store, key, history.WrapQueryStats(from), history.WrapQueryStats(to))
+	baseFrom, note, refusal, err := PairBaseline(ctx, store, key, history.WrapQueryStats(from), history.WrapQueryStats(to))
 	if err != nil {
 		return suppressedPlanShifts(to, err.Error())
 	}

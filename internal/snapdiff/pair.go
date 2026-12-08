@@ -35,7 +35,7 @@ func DiffNodePair(ctx context.Context, store *history.Store, key history.Snapsho
 		return NodeDelta{}, fmt.Errorf("%s is not a per-node stream", fk)
 	}
 
-	base, note, refusal, err := poolBaseline(ctx, store, key, from, to)
+	base, note, refusal, err := PairBaseline(ctx, store, key, from, to)
 	if err != nil {
 		return NodeDelta{}, err
 	}
@@ -83,7 +83,7 @@ func DiffNodePair(ctx context.Context, store *history.Store, key history.Snapsho
 // A rotating label's previous capture is usually another server's. Only an
 // oscillating label pairs: a one-way boot change is a restart and keeps today's
 // diff with its caveat. Returns a baseline and its note, or a refusal.
-func poolBaseline(ctx context.Context, store *history.Store, key history.SnapshotKey, from, to history.StoredSnapshot) (*history.StoredSnapshot, string, string, error) {
+func PairBaseline(ctx context.Context, store *history.Store, key history.SnapshotKey, from, to history.StoredSnapshot) (*history.StoredSnapshot, string, string, error) {
 	label := to.Kind().NodeLabel
 	// pairing is within one label; a mismatch stays DiffQueryStats' refusal
 	if store == nil || from.Kind().NodeLabel != label {
