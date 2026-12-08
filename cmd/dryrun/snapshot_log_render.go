@@ -4,19 +4,25 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/boringsql/dryrun/pkg/diff"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 const (
+	captureLead     = "    captured  "
 	maxChangeLines  = 6
 	maxCaptureLines = 3
 	foldTableAt     = 5 // child changes before a table collapses to a count
 	headerWidth     = 80
 	onelineWidth    = 100
 )
+
+// streams a capture line can show, in display order
+var summaryKinds = []string{"planner", "activity", "query"}
 
 type (
 	changeLine struct {
@@ -48,6 +54,7 @@ func renderLog(w io.Writer, lg schemaLog, view logView) {
 		renderCaptures(w, lg.Orphans)
 	}
 	renderOlder(w, lg.Older)
+	renderSummaryTrailer(w, lg)
 }
 
 func renderVersion(w io.Writer, v schemaVersion, view logView) {
@@ -161,16 +168,179 @@ func changeLines(changes []diff.Change, fold, full bool) (lines []changeLine, fo
 }
 
 func renderCaptures(w io.Writer, caps []capture) {
+	cont := strings.Repeat(" ", len(captureLead))
 	for i, c := range caps {
-		lead := "              "
+		lead := cont
 		if i == 0 {
-			lead = "    captured  "
+			lead = captureLead
 		}
 		if i == maxCaptureLines {
 			fmt.Fprintf(w, "%s… %d more since %s\n", lead, len(caps)-i, caps[len(caps)-1].At.UTC().Format("2006-01-02 15:04"))
 			return
 		}
 		fmt.Fprintf(w, "%s%s  %s\n", lead, c.At.UTC().Format("2006-01-02 15:04"), cmp.Or(strings.Join(c.Nodes, ", "), "planner"))
+		if line := captureSummaryLine(c); line != "" {
+			fmt.Fprintln(w, clip(cont+line, onelineWidth))
+		}
+	}
+}
+
+// captureSummaryLine puts planner first, then nodes in capture order.
+func captureSummaryLine(c capture) string {
+	var groups []string
+	for _, node := range append([]string{""}, c.Nodes...) {
+		var segs []string
+		for _, kind := range summaryKinds {
+			if ss := lastSummary(c.Summaries, node, kind); ss != nil {
+				if seg := summarySegment(ss); seg != "" {
+					segs = append(segs, seg)
+				}
+			}
+		}
+		if len(segs) == 0 {
+			continue
+		}
+		if len(c.Nodes) > 1 && node != "" {
+			groups = append(groups, node+": "+strings.Join(segs, ", "))
+		} else {
+			groups = append(groups, strings.Join(segs, ", "))
+		}
+	}
+	return strings.Join(groups, "; ")
+}
+
+// c.Summaries is oldest-first, so the last match is the newest observation.
+func lastSummary(sums []*snapshot.StreamSummary, node, kind string) *snapshot.StreamSummary {
+	for i := len(sums) - 1; i >= 0; i-- {
+		if sums[i].Node == node && sums[i].Kind == kind {
+			return sums[i]
+		}
+	}
+	return nil
+}
+
+func summarySegment(ss *snapshot.StreamSummary) string {
+	// an older body is not interpreted; --refresh replaces it
+	if ss.Version != snapshot.SummaryVersion {
+		return fmt.Sprintf("~ summary v%d", ss.Version)
+	}
+	// exactly one body is set per stream
+	switch {
+	case ss.Planner != nil:
+		return plannerSegment(ss.Planner)
+	case ss.Activity != nil:
+		return activitySegment(ss.Activity)
+	case ss.Query != nil:
+		return querySegment(ss.Query)
+	}
+	return ""
+}
+
+func plannerSegment(p *snapshot.PlannerSummary) string {
+	if p.NoBaseline {
+		return "planner no baseline"
+	}
+	var parts []string
+	if n := len(p.Drift) + p.More; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d stats drift", n))
+	}
+	if n := len(p.GUCs) + p.GUCMore; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d guc changed", n))
+	}
+	if len(parts) == 0 {
+		return "planner no drift"
+	}
+	return "planner " + strings.Join(parts, ", ")
+}
+
+func activitySegment(a *snapshot.ActivitySummary) string {
+	var parts []string
+	if a.DeadCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d dead ≥20%%", a.DeadCount))
+	}
+	if unread(a.PeersReadOK) {
+		parts = append(parts, "lag unknown")
+	} else if a.ReplicaLagBytes != nil && *a.ReplicaLagBytes >= 1<<20 {
+		parts = append(parts, "lag "+humanBytes(*a.ReplicaLagBytes))
+	}
+	if unread(a.SlotsReadOK) {
+		parts = append(parts, "slots unknown")
+	}
+	if a.InactiveCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d inactive slots", a.InactiveCount))
+	}
+	if !a.XminRead {
+		parts = append(parts, "xmin unknown")
+	} else if a.XminAge != nil && *a.XminAge >= 1_000_000 {
+		parts = append(parts, fmt.Sprintf("xmin age %d", *a.XminAge))
+	}
+	if len(parts) == 0 {
+		return "activity no flags"
+	}
+	return "activity " + strings.Join(parts, ", ")
+}
+
+func querySegment(q *snapshot.QuerySummary) string {
+	var text string
+	switch {
+	case q.NoBaseline:
+		text = "query no baseline"
+	case q.Incomparable != "":
+		text = "query not comparable"
+	case q.Reset:
+		text = "query reset"
+	case q.New+q.Gone > 0:
+		delta := fmt.Sprintf("+%d −%d", q.New, q.Gone)
+		if q.Gone == 0 {
+			delta = fmt.Sprintf("+%d", q.New)
+		} else if q.New == 0 {
+			delta = fmt.Sprintf("−%d", q.Gone)
+		}
+		text = fmt.Sprintf("query %s %s", delta, summaryDur(q.TimeDeltaMs))
+	case q.Grew+q.Shrank > 0:
+		text = fmt.Sprintf("query %d moved %s", q.Grew+q.Shrank, summaryDur(q.TimeDeltaMs))
+	default:
+		text = "query flat"
+	}
+	var suf []string
+	if q.Evicted > 0 {
+		suf = append(suf, fmt.Sprintf("%d evicted", q.Evicted))
+	}
+	if q.TruncatedEntries > 0 {
+		suf = append(suf, fmt.Sprintf("%d uncounted", q.TruncatedEntries))
+	}
+	if q.Truncated {
+		suf = append(suf, "capped")
+	}
+	if q.CaptureRuleChanged {
+		suf = append(suf, "rule change")
+	}
+	if q.OwnBaseline {
+		suf = append(suf, "own baseline")
+	}
+	if q.ServerChanged != "" {
+		suf = append(suf, "server changed")
+	}
+	if len(suf) > 0 {
+		text += " (" + strings.Join(suf, ", ") + ")"
+	}
+	return text
+}
+
+// unread reports a tri-state read that is missing or failed.
+func unread(ok *bool) bool { return ok == nil || !*ok }
+
+func summaryDur(ms float64) string {
+	d := time.Duration(math.Abs(ms)) * time.Millisecond
+	if d >= time.Second {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	return fmt.Sprintf("%dms", d.Milliseconds())
+}
+
+func renderSummaryTrailer(w io.Writer, lg schemaLog) {
+	if lg.SummaryCount == 0 {
+		fmt.Fprintln(w, "\nrun dryrun snapshot summarize to annotate captures")
 	}
 }
 

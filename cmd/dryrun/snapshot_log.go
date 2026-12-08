@@ -3,12 +3,14 @@ package main
 import (
 	"cmp"
 	"context"
+	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/boringsql/dryrun/internal/history"
 	"github.com/boringsql/dryrun/internal/schema"
 	"github.com/boringsql/dryrun/pkg/diff"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 const (
@@ -29,14 +31,16 @@ type (
 	}
 
 	capture struct {
-		At    time.Time
-		Nodes []string // empty for a planner-only capture
+		At        time.Time
+		Nodes     []string // empty for a planner-only capture
+		Summaries []*snapshot.StreamSummary
 	}
 
 	schemaLog struct {
-		Versions []schemaVersion
-		Orphans  []capture // stats whose schema is not in the store
-		Older    int
+		Versions     []schemaVersion
+		Orphans      []capture // stats whose schema is not in the store
+		Older        int
+		SummaryCount int // loaded summaries; an unreadable cache counts as empty
 	}
 
 	logFilter struct {
@@ -55,6 +59,7 @@ func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 	if err != nil {
 		return schemaLog{}, err
 	}
+	sums := loadSummaries(ctx, store, key)
 
 	var stats []history.SnapshotSummary
 	if f.Kind != "schema" {
@@ -82,8 +87,9 @@ func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 
 	perVersion, orphans := assignVersions(rows, stats)
 	var lg schemaLog
+	lg.SummaryCount = len(sums)
 	for i, row := range rows {
-		caps := clusterCaptures(perVersion[i])
+		caps := clusterCaptures(perVersion[i], sums)
 		if f.Since != nil && row.Timestamp.Before(*f.Since) && len(caps) == 0 {
 			continue
 		}
@@ -103,7 +109,7 @@ func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 		lg.Older = len(lg.Versions) - f.Limit
 		lg.Versions = lg.Versions[:f.Limit]
 	}
-	lg.Orphans = clusterCaptures(orphans)
+	lg.Orphans = clusterCaptures(orphans, sums)
 
 	if f.Table == "" {
 		diffVersions(ctx, store, key, rows, lg.Versions)
@@ -184,7 +190,7 @@ func assignVersions(schemas, stats []history.SnapshotSummary) (perVersion [][]hi
 
 // Rows within captureGap of the previous one join a capture; chaining keeps a
 // slow fleet together without merging hourly captures.
-func clusterCaptures(rows []history.SnapshotSummary) []capture {
+func clusterCaptures(rows []history.SnapshotSummary, sums map[string]*snapshot.StreamSummary) []capture {
 	slices.SortFunc(rows, func(a, b history.SnapshotSummary) int {
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.Kind.Tag, b.Kind.Tag), cmp.Compare(a.NodeLabel, b.NodeLabel))
 	})
@@ -201,7 +207,29 @@ func clusterCaptures(rows []history.SnapshotSummary) []capture {
 		if r.NodeLabel != "" && !slices.Contains(c.Nodes, r.NodeLabel) {
 			c.Nodes = append(c.Nodes, r.NodeLabel)
 		}
+		// a summary belongs to the canonical row for its hash, never an older twin
+		if ss := summaryFor(sums, r); ss != nil {
+			c.Summaries = append(c.Summaries, ss)
+		}
 	}
 	slices.Reverse(caps)
 	return caps
+}
+
+// summaryFor matches a summary to its canonical row; an older twin stays bare.
+func summaryFor(sums map[string]*snapshot.StreamSummary, row history.SnapshotSummary) *snapshot.StreamSummary {
+	ss, ok := sums[rowSummaryKey(row)]
+	if !ok || !ss.TakenAt.Equal(row.Timestamp) {
+		return nil
+	}
+	return ss
+}
+
+// loadSummaries treats an unreadable cache as empty; the listing still works.
+func loadSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey) map[string]*snapshot.StreamSummary {
+	sums, err := storedSummaries(ctx, store, key)
+	if err != nil {
+		slog.Warn("could not load summaries", "project", key.ProjectID, "database", key.DatabaseID, "err", err)
+	}
+	return sums
 }

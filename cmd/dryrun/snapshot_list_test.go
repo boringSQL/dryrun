@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/boringsql/dryrun/internal/history"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 func TestKindMatches(t *testing.T) {
@@ -160,5 +162,32 @@ func TestMembersCell(t *testing.T) {
 				t.Errorf("membersCell(%+v) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// --json keeps the flat row and adds the canonical row's summary.
+func TestListRowSummary(t *testing.T) {
+	at := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	row := history.SnapshotSummary{Kind: history.QueryKind("primary"), NodeLabel: "primary", ContentHash: "q1", Timestamp: at}
+	sums := map[string]*snapshot.StreamSummary{
+		rowSummaryKey(row): {Kind: "query", Node: "primary", ContentHash: "q1",
+			TakenAt: at, Version: snapshot.SummaryVersion, Query: &snapshot.QuerySummary{New: 1}},
+	}
+	got := summaryFor(sums, row)
+	if got == nil || got.Query == nil || got.Query.New != 1 {
+		t.Fatalf("summary = %+v, want the row's summary", got)
+	}
+	older := row
+	older.Timestamp = at.Add(-time.Hour)
+	if summaryFor(sums, older) != nil {
+		t.Error("an older twin must not take the canonical summary")
+	}
+
+	b, err := json.Marshal(listRow{SnapshotSummary: row, Summary: got})
+	must(t, err)
+	for _, want := range []string{`"summary":{`, `"content_hash":"q1"`, `"kind":"query"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("row json %s omits %s", b, want)
+		}
 	}
 }

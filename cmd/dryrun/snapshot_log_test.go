@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/boringsql/dryrun/internal/history"
 	"github.com/boringsql/dryrun/pkg/diff"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 var logT0 = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -87,7 +89,7 @@ func TestClusterCaptures(t *testing.T) {
 		statsRow(planner, "A", time.Hour),
 		q("primary", time.Hour),
 	}
-	caps := clusterCaptures(rows)
+	caps := clusterCaptures(rows, nil)
 	if len(caps) != 2 {
 		t.Fatalf("got %d captures, want 2: %+v", len(caps), caps)
 	}
@@ -98,7 +100,7 @@ func TestClusterCaptures(t *testing.T) {
 		t.Errorf("captures not newest first: %v", caps[0].At)
 	}
 	var buf bytes.Buffer
-	renderCaptures(&buf, clusterCaptures([]history.SnapshotSummary{statsRow(planner, "A", 0)}))
+	renderCaptures(&buf, clusterCaptures([]history.SnapshotSummary{statsRow(planner, "A", 0)}, nil))
 	if !strings.HasSuffix(buf.String(), "  planner\n") {
 		t.Errorf("planner-only capture renders %q", buf.String())
 	}
@@ -200,5 +202,137 @@ func TestLogLimit(t *testing.T) {
 		if got := logLimit(tc.limit, tc.set, tc.patch); got != tc.want {
 			t.Errorf("logLimit(%d, set=%t, patch=%t) = %d, want %d", tc.limit, tc.set, tc.patch, got, tc.want)
 		}
+	}
+}
+
+func TestRenderCaptureSummaries(t *testing.T) {
+	sum := func(kind, node, hash string, body func(*snapshot.StreamSummary)) *snapshot.StreamSummary {
+		ss := &snapshot.StreamSummary{Kind: kind, Node: node, ContentHash: hash, TakenAt: logT0, Version: snapshot.SummaryVersion}
+		body(ss)
+		return ss
+	}
+	query := func(new, gone int, ms float64) func(*snapshot.StreamSummary) {
+		return func(ss *snapshot.StreamSummary) {
+			ss.Query = &snapshot.QuerySummary{New: new, Gone: gone, TimeDeltaMs: ms}
+		}
+	}
+	cases := []struct {
+		name string
+		c    capture
+		want string
+	}{
+		{
+			"one node, three streams",
+			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+				sum("planner", "", "", func(ss *snapshot.StreamSummary) {
+					ss.Planner = &snapshot.PlannerSummary{Drift: []snapshot.DriftRow{{Object: "public.t.c"}}, More: 1}
+				}),
+				sum("activity", "primary", "", func(ss *snapshot.StreamSummary) {
+					ss.Activity = &snapshot.ActivitySummary{DeadCount: 1, PeersReadOK: ptr(true), SlotsReadOK: ptr(true), XminRead: true}
+				}),
+				sum("query", "primary", "", query(3, 1, 12400)),
+			}},
+			"planner 2 stats drift; activity 1 dead ≥20%, query +3 −1 12.4s",
+		},
+		{
+			"two nodes get a label, planner stays bare",
+			capture{At: logT0, Nodes: []string{"primary", "replica"}, Summaries: []*snapshot.StreamSummary{
+				sum("planner", "", "", func(ss *snapshot.StreamSummary) { ss.Planner = &snapshot.PlannerSummary{} }),
+				sum("query", "primary", "", query(3, 1, 12400)),
+				sum("query", "replica", "", query(5, 0, 840)),
+			}},
+			"planner no drift; primary: query +3 −1 12.4s; replica: query +5 840ms",
+		},
+		{
+			"pool members render once, newest wins",
+			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+				sum("query", "primary", "old", query(1, 0, 900)),
+				sum("query", "primary", "new", query(4, 0, 800)),
+			}},
+			"query +4 800ms",
+		},
+		{
+			"unknown gauges are not healthy",
+			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+				sum("activity", "primary", "", func(ss *snapshot.StreamSummary) {
+					ss.Activity = &snapshot.ActivitySummary{}
+				}),
+			}},
+			"activity lag unknown, slots unknown, xmin unknown",
+		},
+		{
+			"markers render and the line clips",
+			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+				sum("query", "primary", "", func(ss *snapshot.StreamSummary) {
+					ss.Query = &snapshot.QuerySummary{New: 3, Gone: 1, TimeDeltaMs: 12400,
+						Evicted: 2, TruncatedEntries: 1, Truncated: true,
+						CaptureRuleChanged: true, OwnBaseline: true, ServerChanged: "srv2"}
+				}),
+			}},
+			"query +3 −1 12.4s (2 evicted, 1 uncounted, capped, rule change, own baseline, server …",
+		},
+		{
+			"a non-current version is not interpreted",
+			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+				sum("planner", "", "", func(ss *snapshot.StreamSummary) {
+					ss.Version = snapshot.SummaryVersion + 1
+					ss.Planner = &snapshot.PlannerSummary{NoBaseline: true}
+				}),
+			}},
+			"~ summary v2",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			renderCaptures(&buf, []capture{tc.c})
+			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+			got := strings.TrimPrefix(lines[len(lines)-1], strings.Repeat(" ", len(captureLead)))
+			if got != tc.want {
+				t.Errorf("summary line = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The wiring: buildLog attaches the canonical summary and the trailer follows
+// the loaded count.
+func TestBuildLogSummaryWiring(t *testing.T) {
+	ctx := context.Background()
+	store := openSQLite(t)
+	k := syncKey("acme", "primary")
+	putCaptures(t, store, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", logT0)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "q-1", "primary", logT0)))
+	if err := store.PutSummaries(ctx, k, []*snapshot.StreamSummary{{
+		Kind: "query", Node: "primary", SchemaRef: "sh-1", ContentHash: "q-1",
+		TakenAt: logT0, Version: snapshot.SummaryVersion,
+		Query: &snapshot.QuerySummary{New: 2, TimeDeltaMs: 1500},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	lg, err := buildLog(ctx, store, k, logFilter{})
+	must(t, err)
+	if lg.SummaryCount != 1 {
+		t.Errorf("summary count = %d, want 1", lg.SummaryCount)
+	}
+	var buf bytes.Buffer
+	renderLog(&buf, lg, logView{Captures: true})
+	if !strings.Contains(buf.String(), "              query +2 1.5s\n") {
+		t.Errorf("log has no summary line:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "run dryrun snapshot summarize") {
+		t.Error("trailer printed with a loaded summary")
+	}
+
+	empty := syncKey("acme", "other")
+	putCaptures(t, store, empty, history.WrapSchema(syncTestSchema("sh-2", "appdb", logT0)))
+	lg, err = buildLog(ctx, store, empty, logFilter{})
+	must(t, err)
+	buf.Reset()
+	renderLog(&buf, lg, logView{Captures: true})
+	if got := strings.Count(buf.String(), "run dryrun snapshot summarize to annotate captures"); got != 1 {
+		t.Errorf("trailer printed %d times, want 1:\n%s", got, buf.String())
 	}
 }

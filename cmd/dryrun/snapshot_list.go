@@ -10,7 +10,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/boringsql/dryrun/internal/history"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
+
+type listRow struct {
+	history.SnapshotSummary
+	Summary *snapshot.StreamSummary `json:"summary,omitempty"`
+}
 
 func snapshotListCmd(historyDB *string) *cobra.Command {
 	var (
@@ -107,6 +113,7 @@ func listJSON(ctx context.Context, store *history.Store, key history.SnapshotKey
 	if err != nil {
 		return err
 	}
+	sums := loadSummaries(ctx, store, key)
 	var summaries []history.SnapshotSummary
 	for _, k := range kinds {
 		if !kindMatches(k, kind, node) {
@@ -122,7 +129,11 @@ func listJSON(ctx context.Context, store *history.Store, key history.SnapshotKey
 		summaries = append(summaries, list...)
 	}
 	shown, _ := sortAndLimit(summaries, limit)
-	fmt.Println(string(marshalJSON(shown, pretty)))
+	rows := make([]listRow, len(shown))
+	for i, row := range shown {
+		rows[i] = listRow{SnapshotSummary: row, Summary: summaryFor(sums, row)}
+	}
+	fmt.Println(string(marshalJSON(rows, pretty)))
 	return nil
 }
 
