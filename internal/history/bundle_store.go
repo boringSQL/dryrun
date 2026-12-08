@@ -61,6 +61,18 @@ type Bundle struct {
 	QueryMembers    map[string][]*schema.QueryStatsSnapshot    `json:"query_members,omitempty"`
 	// one entry per canonical row; pruned on every save so a replay stays bounded
 	Summaries []*snapshot.StreamSummary `json:"summaries,omitempty"`
+	// When the payload was captured; Schema.Timestamp keys the bundle and stays
+	// put on an in-place refresh.
+	PayloadTimestamp time.Time `json:"payload_timestamp"`
+}
+
+// schemaPayloadTime is the capture time; the key stays at the version time so
+// saves rewrite the same file.
+func (b *Bundle) schemaPayloadTime() time.Time {
+	if b.PayloadTimestamp.IsZero() {
+		return b.Schema.Timestamp
+	}
+	return b.PayloadTimestamp
 }
 
 var (
@@ -102,33 +114,23 @@ func (s *bundleStore) putSchema(ctx context.Context, key SnapshotKey, snap *sche
 	}
 
 	incoming := *snap
-	carried := false
-	if incoming.DependenciesHash == "" && existing.Schema != nil && existing.Schema.DependenciesHash != "" {
+	if incoming.DependenciesHash == "" && existing.Schema.DependenciesHash != "" {
 		incoming.Dependencies = existing.Schema.Dependencies
 		incoming.DependenciesHash = existing.Schema.DependenciesHash
-		carried = true
 	}
-	if existing.Schema != nil {
-		switch {
-		case incoming.DependenciesHash == existing.Schema.DependenciesHash:
-			if !carried || !incoming.Timestamp.After(existing.Schema.Timestamp) {
-				return PutDeduped, nil
-			}
-		case existing.Schema.DependenciesHash == "":
-			if incoming.Timestamp.Before(existing.Schema.Timestamp) {
-				return PutDeduped, nil
-			}
-		default:
-			if !incoming.Timestamp.After(existing.Schema.Timestamp) {
-				return PutDeduped, nil
-			}
-		}
-		// overwrite the same versioned bundle, not a new twin
-		incoming.Timestamp = existing.Schema.Timestamp
-		// the payload changed under one hash; a cached summary describes the old body
-		existing.Summaries = dropSummaryKind(existing.Summaries, KindSchema.String())
+	// the digest omits GUCs and partition children, so a newer body can share
+	// the hash; missing edges may fill at the same instant
+	at := existing.schemaPayloadTime()
+	fill := incoming.DependenciesHash != "" && existing.Schema.DependenciesHash == ""
+	if !incoming.Timestamp.After(at) && !(fill && !incoming.Timestamp.Before(at)) {
+		return PutDeduped, nil
 	}
+	// overwrite the same versioned bundle, not a new twin
+	incoming.Timestamp = existing.Schema.Timestamp
+	// the payload changed under one hash; a cached summary describes the old body
+	existing.Summaries = dropSummaryKind(existing.Summaries, KindSchema.String())
 	existing.Schema = &incoming
+	existing.PayloadTimestamp = snap.Timestamp
 	if err := s.save(ctx, key, existing); err != nil {
 		return PutInserted, err
 	}
@@ -281,7 +283,10 @@ func (s *bundleStore) Get(ctx context.Context, key SnapshotKey, kind SnapshotKin
 		if err != nil {
 			return StoredSnapshot{}, err
 		}
-		return WrapSchema(b.Schema), nil
+		// readers need the payload time the key no longer carries
+		snap := *b.Schema
+		snap.Timestamp = b.schemaPayloadTime()
+		return WrapSchema(&snap), nil
 	case KindPlanner:
 		b, err := pickPlannerBundle(l.bundles, at)
 		if err != nil {
@@ -589,7 +594,8 @@ func bundleSummaries(b *Bundle, kind SnapshotKind, rng TimeRange) ([]SnapshotSum
 		if inRange(s.Timestamp, rng) {
 			out = append(out, SnapshotSummary{
 				Kind: SchemaKind(), Timestamp: s.Timestamp,
-				ContentHash: s.ContentHash, SchemaRefHash: s.ContentHash,
+				PayloadTimestamp: b.schemaPayloadTime(),
+				ContentHash:      s.ContentHash, SchemaRefHash: s.ContentHash,
 				DependenciesHash: s.DependenciesHash, Database: s.Database,
 			})
 		}

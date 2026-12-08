@@ -38,6 +38,7 @@ type (
 		Kind             SnapshotKind `json:"kind"`
 		DBURLHash        string       `json:"db_url_hash,omitempty"`
 		Timestamp        time.Time    `json:"timestamp"`
+		PayloadTimestamp time.Time    `json:"-"`
 		ContentHash      string       `json:"content_hash"`
 		DependenciesHash string       `json:"dependencies_hash,omitempty"`
 		Database         string       `json:"database,omitempty"`
@@ -215,7 +216,7 @@ func mustDesc(tag SnapshotKindTag) tableDesc {
 	return allKinds[tag]
 }
 
-// summarySelect projects every table onto the same nine columns, padding the
+// summarySelect projects every table onto the same columns, padding the
 // ones a table lacks with empty literals. Aliases keep scanSummary single.
 func (d tableDesc) summarySelect() string {
 	var (
@@ -224,6 +225,7 @@ func (d tableDesc) summarySelect() string {
 		dbName    string
 		dbHash    string
 		depsHash  string
+		payloadAt string
 	)
 	if d.tag == KindSchema {
 		schemaRef = "content_hash"
@@ -239,30 +241,33 @@ func (d tableDesc) summarySelect() string {
 		dbName = "database_name"
 		dbHash = "db_url_hash"
 		depsHash = nodeJSONExprCol("snapshot_json", "$.dependencies_hash")
+		payloadAt = nodeJSONExprCol("snapshot_json", "$.timestamp")
 	} else {
 		dbName = "''"
 		dbHash = "''"
 		depsHash = "NULL"
+		payloadAt = "NULL"
 	}
 	return "SELECT id, " + dbHash + " AS db_url_hash, timestamp, content_hash, " +
 		dbName + " AS database_name, " + schemaRef + " AS schema_ref_hash, " +
 		nodeSrc + " AS node_source, project_id, database_id, " + depsHash +
-		" AS dependencies_hash FROM " + d.table
+		" AS dependencies_hash, " + payloadAt + " AS payload_timestamp FROM " + d.table
 }
 
 // scanSummary reads the projection above; callers rely on a bad timestamp
 // surfacing.
 func scanSummary(rows rowScanner, tag SnapshotKindTag) (SnapshotSummary, error) {
 	var (
-		ss       SnapshotSummary
-		tsStr    string
-		label    string
-		pid      sql.NullString
-		did      sql.NullString
-		depsHash sql.NullString
+		ss        SnapshotSummary
+		tsStr     string
+		label     string
+		pid       sql.NullString
+		did       sql.NullString
+		depsHash  sql.NullString
+		payloadTS sql.NullString
 	)
 	if err := rows.Scan(&ss.ID, &ss.DBURLHash, &tsStr, &ss.ContentHash, &ss.Database,
-		&ss.SchemaRefHash, &label, &pid, &did, &depsHash); err != nil {
+		&ss.SchemaRefHash, &label, &pid, &did, &depsHash, &payloadTS); err != nil {
 		return ss, err
 	}
 	ss.DependenciesHash = depsHash.String
@@ -271,6 +276,11 @@ func scanSummary(rows rowScanner, tag SnapshotKindTag) (SnapshotSummary, error) 
 		return ss, fmt.Errorf("bad timestamp %q: %w", tsStr, err)
 	}
 	ss.Timestamp = t
+	// older writes carry no payload time; the version time stands in
+	ss.PayloadTimestamp = t
+	if at, ok := parseHistoryTS(payloadTS.String); ok {
+		ss.PayloadTimestamp = at
+	}
 	switch tag {
 	case KindSchema:
 		ss.Kind = SchemaKind()

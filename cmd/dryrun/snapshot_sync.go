@@ -591,11 +591,10 @@ func syncKindList(ctx context.Context, src, dst history.SnapshotStore, key histo
 		dstSummary, known := have[s.ContentHash]
 		// A known hash can still be newer: a reverted migration is old history
 		// that is current again, and the digest omits partition children. The
-		// column has seconds and the summary may not, so compare in seconds. The
-		// column stays behind after a refresh, so each sync of that row costs
-		// one Get.
+		// version column stays behind after an in-place refresh, so compare when
+		// each payload was captured.
 		refresh := kind.Tag == history.KindSchema && i == len(ordered)-1 && len(dstList) > 0 &&
-			s.Timestamp.Truncate(time.Second).After(dstList[0].Timestamp)
+			s.PayloadTimestamp.After(dstList[0].PayloadTimestamp)
 		if known && kind.Tag == history.KindSchema && schemaDepsRefresh(s, dstSummary) {
 			refresh = true
 		}

@@ -682,3 +682,52 @@ func TestParseSince(t *testing.T) {
 		t.Errorf("parseSince(date) is %s, want UTC", got.Location())
 	}
 }
+
+// The digest omits GUCs and partition children, so a payload can refresh under
+// one hash while the version key stays put. A push must carry it once, then
+// report up to date.
+func TestSyncRefreshesBundlePayloadOfAnUnchangedHash(t *testing.T) {
+	ctx := context.Background()
+	src, dst := openSQLite(t), openFS(t)
+	k := syncKey("acme", "primary")
+	base := time.Now().UTC().Truncate(time.Second)
+	push := func() SyncOutcome {
+		t.Helper()
+		outs, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, fullScope())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outs[0]
+	}
+
+	if _, err := src.PutSchema(ctx, k, syncTestSchema("sh-refresh", "appdb", base)); err != nil {
+		t.Fatal(err)
+	}
+	push()
+
+	// the pull path refreshes the local payload in place; the column stays put
+	fresh := syncTestSchema("sh-refresh", "appdb", base.Add(time.Hour))
+	fresh.Tables = append(fresh.Tables, schema.Table{Schema: "public", Name: "events"})
+	if _, err := src.Put(ctx, k, history.WrapSchema(fresh)); err != nil {
+		t.Fatal(err)
+	}
+	if out := push(); out.Schema.Copied != 1 || out.Schema.UpToDate != 0 {
+		t.Fatalf("push after a refresh = %+v, want 1 copied", out.Schema)
+	}
+
+	got, err := dst.Get(ctx, k, history.SchemaKind(), history.NewRefLatest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasTable(got.AsSchema(), "events") {
+		t.Error("bundle kept the old payload")
+	}
+	if s := got.AsSchema(); !s.Timestamp.Equal(base.Add(time.Hour)) {
+		t.Errorf("payload timestamp = %s, want the refreshed capture", s.Timestamp)
+	}
+
+	// converged: a repeat push must not copy the row again
+	if out := push(); out.Schema.Copied != 0 || out.Schema.UpToDate != 1 {
+		t.Errorf("repeat push = %+v, want 1 up-to-date", out.Schema)
+	}
+}

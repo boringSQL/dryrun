@@ -396,7 +396,11 @@ func TestObjectStoreRefusesWrites(t *testing.T) {
 		}
 	}
 	// an unchanged schema dedups before it would save: a no-op is not an error
-	if out, err := s.Put(ctx, k, WrapSchema(testSnapshot("sh-a", "appdb"))); err != nil || out != PutDeduped {
+	stored, err := s.Get(ctx, k, SchemaKind(), NewRefHash("sh-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.Put(ctx, k, stored); err != nil || out != PutDeduped {
 		t.Fatalf("re-put of a stored schema: %v, %v; want deduped", out, err)
 	}
 	if len(m.objects) != before {

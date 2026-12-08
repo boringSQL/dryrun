@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/boringsql/dryrun/pkg/snapshot"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -199,6 +201,56 @@ func TestFilesystemStoreDedup(t *testing.T) {
 	}
 	if bundles != 1 {
 		t.Errorf("bundle count after dedup: got %d, want 1", bundles)
+	}
+}
+
+// The digest omits GUCs and partition children, so one hash can carry a newer
+// payload. The bundle refreshes it in place and keeps its key.
+func TestFilesystemStoreRefreshesPayloadOfAnUnchangedHash(t *testing.T) {
+	store, root := testFsStore(t)
+	ctx := context.Background()
+	k := key("acme", "primary")
+
+	first := testSnapshot("same-hash", "appdb")
+	first.Timestamp = time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	first.GUCs = []snapshot.GucSetting{{Name: "work_mem", Setting: "4MB"}}
+	if o, err := store.Put(ctx, k, WrapSchema(first)); err != nil || o != PutInserted {
+		t.Fatalf("first schema put: %v %v", o, err)
+	}
+	dir := BundleDir(root, k)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("after first put: %v, %v", files, err)
+	}
+	name := files[0].Name()
+
+	refreshed := *first
+	refreshed.Timestamp = first.Timestamp.Add(time.Hour)
+	refreshed.GUCs = []snapshot.GucSetting{{Name: "work_mem", Setting: "8MB"}}
+	if o, err := store.Put(ctx, k, WrapSchema(&refreshed)); err != nil || o != PutInserted {
+		t.Fatalf("refreshed put: %v %v, want PutInserted", o, err)
+	}
+
+	got, err := store.Get(ctx, k, SchemaKind(), NewRefLatest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := got.AsSchema(); s.GUCs[0].Setting != "8MB" {
+		t.Errorf("stored payload = %s, want the refreshed 8MB", s.GUCs[0].Setting)
+	}
+	// a read hands back the payload time, like sqlite's Get
+	if s := got.AsSchema(); !s.Timestamp.Equal(refreshed.Timestamp) {
+		t.Errorf("payload timestamp = %s, want the capture time %s", s.Timestamp, refreshed.Timestamp)
+	}
+
+	// the refreshed body overwrote the original bundle, not a new twin
+	if after, _ := os.ReadDir(dir); len(after) != 1 || after[0].Name() != name {
+		t.Errorf("bundle files = %v, want the original %q", after, name)
+	}
+
+	// a repeat push of the same payload is a no-op, not a rewrite every sync
+	if o, err := store.Put(ctx, k, WrapSchema(&refreshed)); err != nil || o != PutDeduped {
+		t.Fatalf("repeat put: %v %v, want PutDeduped", o, err)
 	}
 }
 

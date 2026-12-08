@@ -157,27 +157,31 @@ func TestPullRefreshesPayloadOfAnUnchangedHash(t *testing.T) {
 	}
 }
 
-// The column stores seconds; the payload carries microseconds.
-func TestRepeatPullOfOneBundleWritesNothing(t *testing.T) {
+// A refreshed bundle keeps one newer payload under its original key; the pull
+// gate must compare payload times or it reports the reader up to date forever.
+func TestPullRefreshesPayloadRefreshedInsideOneBundle(t *testing.T) {
 	k := syncKey("acme", "primary")
 	t0 := baseT0()
-	dir := newRemote(t)
-	remote := func() history.SnapshotStore { return reopenRemote(t, dir) }
+	remote := reopenRemote(t, newRemote(t))
 	reader := openPoolStore(t)
 
-	publishSchema(t, dir, k, schemaWithTables("hash-a", t0))
-	pullOnce(t, remote(), reader, k, pullScope{latest: true})
-	publishSchema(t, dir, k, schemaWithTables("hash-a", t0.Add(time.Hour)))
-	pullOnce(t, remote(), reader, k, pullScope{latest: true})
-
-	for range 2 {
-		out := pullOnce(t, remote(), reader, k, pullScope{latest: true})
-		if out.Schema.Copied != 0 || out.Schema.UpToDate != 1 {
-			t.Errorf("repeat pull = %+v, want 1 up-to-date", out.Schema)
-		}
+	if _, err := remote.Put(context.Background(), k, history.WrapSchema(schemaWithTables("hash-a", t0))); err != nil {
+		t.Fatal(err)
 	}
-	if rows := schemaRows(t, reader, k); len(rows) != 1 {
-		t.Errorf("got %d rows, want 1", len(rows))
+	pullOnce(t, remote, reader, k, pullScope{latest: true})
+
+	fresh := schemaWithTables("hash-a", t0.Add(time.Hour), "ev_2027")
+	if _, err := remote.Put(context.Background(), k, history.WrapSchema(fresh)); err != nil {
+		t.Fatal(err)
+	}
+	pullOnce(t, remote, reader, k, pullScope{latest: true})
+	if !hasTable(readerLatest(t, reader, k), "ev_2027") {
+		t.Error("reader kept the old payload of a refreshed bundle")
+	}
+
+	out := pullOnce(t, remote, reader, k, pullScope{latest: true})
+	if out.Schema.Copied != 0 || out.Schema.UpToDate != 1 {
+		t.Errorf("repeat pull = %+v, want 1 up-to-date", out.Schema)
 	}
 }
 
@@ -458,6 +462,9 @@ func TestRepeatPullOfTheOnlyBundleFetchesNothing(t *testing.T) {
 	pullOnce(t, c, reader, k, pullScope{latest: true})
 	if c.gets != 0 {
 		t.Errorf("repeat pull made %d Get calls, want 0", c.gets)
+	}
+	if rows := schemaRows(t, reader, k); len(rows) != 1 {
+		t.Errorf("got %d rows, want 1", len(rows))
 	}
 }
 
