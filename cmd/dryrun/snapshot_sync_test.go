@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/boringsql/dryrun/internal/history"
 	"github.com/boringsql/dryrun/internal/schema"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 func syncKey(project, database string) history.SnapshotKey {
@@ -729,5 +732,191 @@ func TestSyncRefreshesBundlePayloadOfAnUnchangedHash(t *testing.T) {
 	// converged: a repeat push must not copy the row again
 	if out := push(); out.Schema.Copied != 0 || out.Schema.UpToDate != 1 {
 		t.Errorf("repeat push = %+v, want 1 up-to-date", out.Schema)
+	}
+}
+
+func summaryOn(t *testing.T, store history.SnapshotStore, k history.SnapshotKey, kind, node, hash string) *snapshot.StreamSummary {
+	t.Helper()
+	list, err := store.ListSummaries(context.Background(), k, history.TimeRange{})
+	must(t, err)
+	for _, ss := range list {
+		if ss.Kind == kind && ss.Node == node && ss.ContentHash == hash {
+			return ss
+		}
+	}
+	return nil
+}
+
+// Push computes and carries summaries, so a fresh clone need not summarize.
+func TestSyncPushCarriesSummaries(t *testing.T) {
+	ctx := context.Background()
+	src, dst := openSQLite(t), openFS(t)
+	k := syncKey("acme", "primary")
+	now := time.Now().UTC().Truncate(time.Second)
+	putCaptures(t, src, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", now.Add(-time.Hour))),
+		history.WrapPlanner(syncTestPlanner("sh-1", "pl-1", "appdb", now)),
+		history.WrapActivity(syncTestActivity("sh-1", "ac-1", "primary", now, false)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-1", "primary", now)),
+	)
+
+	if _, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, fullScope()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []struct{ kind, node, hash string }{
+		{"schema", "", "sh-1"},
+		{"planner", "", "pl-1"},
+		{"activity", "primary", "ac-1"},
+		{"query", "primary", "qs-1"},
+	} {
+		if ss := summaryOn(t, dst, k, want.kind, want.node, want.hash); ss == nil {
+			t.Errorf("dst has no %s summary for %s", want.kind, want.hash)
+		}
+	}
+
+	// a converged push must not rewrite the source cache
+	before := summaryOn(t, src, k, "schema", "", "sh-1")
+	if before == nil {
+		t.Fatal("source has no schema summary after the push")
+	}
+	if _, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, fullScope()); err != nil {
+		t.Fatal(err)
+	}
+	if after := summaryOn(t, src, k, "schema", "", "sh-1"); !after.ComputedAt.Equal(before.ComputedAt) {
+		t.Errorf("converged push recomputed the schema summary: %s -> %s", before.ComputedAt, after.ComputedAt)
+	}
+}
+
+// Pull imports the remote summary as-is rather than recomputing it.
+func TestSyncPullImportsSummaries(t *testing.T) {
+	ctx := context.Background()
+	remote, dst := openFS(t), openSQLite(t)
+	k := syncKey("acme", "primary")
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := remote.Put(ctx, k, history.WrapSchema(syncTestSchema("sh-1", "appdb", now.Add(-time.Hour)))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.Put(ctx, k, history.WrapPlanner(syncTestPlanner("sh-1", "pl-1", "appdb", now))); err != nil {
+		t.Fatal(err)
+	}
+	pct := 35.0
+	sentinel := &snapshot.StreamSummary{
+		Kind: "planner", SchemaRef: "sh-1", ContentHash: "pl-1",
+		TakenAt: now, SourceAt: now, Version: snapshot.SummaryVersion,
+		Planner: &snapshot.PlannerSummary{FromHash: "pl-0", Drift: []snapshot.DriftRow{{
+			Object: "public.users", Metric: "n_distinct", Pct: &pct,
+		}}},
+	}
+	if err := remote.PutSummaries(ctx, k, []*snapshot.StreamSummary{sentinel}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := syncKeys(ctx, remote, dst, []history.SnapshotKey{k}, fullScope()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := summaryOn(t, dst, k, "planner", "", "pl-1")
+	if got == nil || got.Planner == nil || got.Planner.FromHash != "pl-0" || len(got.Planner.Drift) != 1 {
+		t.Fatalf("imported summary = %+v, want the remote sentinel body", got)
+	}
+}
+
+// --since writes only newer rows, but the summary still pairs with an older one.
+func TestSyncPushUsesUnselectedBaseline(t *testing.T) {
+	ctx := context.Background()
+	src, dst := openSQLite(t), openFS(t)
+	k := syncKey("acme", "primary")
+	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	putCaptures(t, src, k, history.WrapSchema(syncTestSchema("sh-1", "appdb", t1.Add(-time.Hour))))
+	putCaptures(t, src, k, planners(t1, "pl-1", "pl-2")...)
+
+	from := t1.Add(30 * time.Minute)
+	if _, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, pullScope{rng: history.TimeRange{From: &from}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := summaryOn(t, dst, k, "planner", "", "pl-2")
+	if got == nil || got.Planner == nil || got.Planner.FromHash != "pl-1" {
+		t.Fatalf("summary = %+v, want the unselected pl-1 as baseline", got)
+	}
+	if ss := summaryOn(t, dst, k, "planner", "", "pl-1"); ss != nil {
+		t.Error("unselected row summary was pushed")
+	}
+}
+
+// summaryFaultStore breaks only summary reads/writes.
+type summaryFaultStore struct {
+	history.SnapshotStore
+	err error
+}
+
+func (s summaryFaultStore) ListSummaries(context.Context, history.SnapshotKey, history.TimeRange) ([]*snapshot.StreamSummary, error) {
+	return nil, s.err
+}
+
+func (s summaryFaultStore) PutSummaries(context.Context, history.SnapshotKey, []*snapshot.StreamSummary) error {
+	return s.err
+}
+
+// A cache failure warns; rows still cross.
+func TestSyncSummaryFailureDoesNotFailSync(t *testing.T) {
+	ctx := context.Background()
+	src := openSQLite(t)
+	k := syncKey("acme", "primary")
+	now := time.Now().UTC().Truncate(time.Second)
+	putCaptures(t, src, k, history.WrapSchema(syncTestSchema("sh-1", "appdb", now)))
+	broken := summaryFaultStore{SnapshotStore: openFS(t), err: errors.New("summary backend down")}
+
+	outs, err := syncKeys(ctx, src, broken, []history.SnapshotKey{k}, fullScope())
+	if err != nil {
+		t.Fatalf("sync failed on a summary error: %v", err)
+	}
+	if outs[0].Schema.Copied != 1 {
+		t.Errorf("schema copied = %d, want 1", outs[0].Schema.Copied)
+	}
+	if list, err := broken.SnapshotStore.List(ctx, k, history.SchemaKind(), history.TimeRange{}); err != nil || len(list) != 1 {
+		t.Errorf("destination schema = %v, err=%v", list, err)
+	}
+}
+
+func openNewerStore(t *testing.T) *history.Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "history.db")
+	s, err := history.Open(path)
+	must(t, err)
+	s.Close()
+	raw, err := sql.Open("sqlite", path)
+	must(t, err)
+	if _, err := raw.Exec("PRAGMA user_version = 999"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	src, err := history.Open(path)
+	must(t, err)
+	t.Cleanup(func() { src.Close() })
+	if src.Compat() != history.CompatNewer {
+		t.Fatalf("fixture is %v, not CompatNewer", src.Compat())
+	}
+	return src
+}
+
+// A newer-dryrun source is read for rows but never written with summaries.
+func TestSyncPushSkipsNewerHistoryDatabase(t *testing.T) {
+	ctx := context.Background()
+	src := openNewerStore(t)
+	k := syncKey("acme", "primary")
+	now := time.Now().UTC().Truncate(time.Second)
+	putCaptures(t, src, k, history.WrapSchema(syncTestSchema("sh-1", "appdb", now)))
+	dst := openFS(t)
+	if _, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, fullScope()); err != nil {
+		t.Fatalf("push from a newer db: %v", err)
+	}
+
+	if list, err := src.ListSummaries(ctx, k, history.TimeRange{}); err != nil || len(list) != 0 {
+		t.Errorf("newer source got summaries: %v, err=%v", list, err)
+	}
+	if ss := summaryOn(t, dst, k, "schema", "", "sh-1"); ss != nil {
+		t.Error("summary escaped from a newer database")
 	}
 }

@@ -215,8 +215,8 @@ func TestSummarizeSchemaRefreshInPlace(t *testing.T) {
 	must(t, err)
 	res, err := runSummarize(ctx, store, k, summarizeOptions{}, io.Discard)
 	must(t, err)
-	if got := res[history.KindSchema]; got.Computed != 2 {
-		t.Errorf("schema counts = %+v, want both canonical rows recomputed", got)
+	if got := res[history.KindSchema]; got.Computed != 1 || got.UpToDate != 1 {
+		t.Errorf("schema counts = %+v, want only the refreshed row recomputed", got)
 	}
 	got := summaryOf(t, store, k, history.KindSchema, "", "s-b")
 	if got == nil || got.Schema.Added != 1 || !got.SourceAt.Equal(t1.Add(2*time.Hour)) {
@@ -310,27 +310,29 @@ func TestSummarizeFilters(t *testing.T) {
 
 func TestNeedsSummary(t *testing.T) {
 	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	row := history.SnapshotSummary{Timestamp: t1}
+	row := history.SnapshotSummary{Timestamp: t1, PayloadTimestamp: t1}
 	current := func() *snapshot.StreamSummary {
 		return &snapshot.StreamSummary{TakenAt: t1, SourceAt: t1, Version: snapshot.SummaryVersion}
 	}
-	if needsSummary(history.KindPlanner, row, t1, current(), false) {
+	if needsSummary(row, current(), false) {
 		t.Error("a summary of the same row and payload is not current")
 	}
-	if !needsSummary(history.KindSchema, row, t1, current(), false) {
-		t.Error("a schema summary is never current")
+	refreshed := row
+	refreshed.PayloadTimestamp = t1.Add(time.Hour)
+	if !needsSummary(refreshed, current(), false) {
+		t.Error("a refreshed payload must be recomputed")
 	}
 	moved, stale, future := current(), current(), current()
 	moved.TakenAt = t1.Add(-time.Hour)
 	stale.SourceAt = t1.Add(-time.Hour)
 	future.Version = snapshot.SummaryVersion + 1
-	if !needsSummary(history.KindPlanner, row, t1, moved, false) {
+	if !needsSummary(row, moved, false) {
 		t.Error("a summary of a moved canonical row is not current")
 	}
-	if !needsSummary(history.KindPlanner, row, t1, stale, false) {
+	if !needsSummary(row, stale, false) {
 		t.Error("a summary of an older payload is not current")
 	}
-	if needsSummary(history.KindPlanner, row, t1, future, true) {
+	if needsSummary(row, future, true) {
 		t.Error("a newer version must be left alone")
 	}
 }

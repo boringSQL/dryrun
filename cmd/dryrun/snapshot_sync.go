@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/boringsql/dryrun/internal/history"
+	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 const (
@@ -372,6 +373,13 @@ func syncKeys(ctx context.Context, src, dst history.SnapshotStore, keys []histor
 				o.Query = c
 			}
 		}
+		// rows must exist at the destination first
+		if err := syncSummaries(ctx, src, dst, key, sel); err != nil {
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			slog.Warn("summary sync skipped", "project", key.ProjectID, "database", key.DatabaseID, "err", err)
+		}
 		out = append(out, o)
 	}
 	return out, nil
@@ -620,6 +628,49 @@ func syncKindList(ctx context.Context, src, dst history.SnapshotStore, key histo
 		counts.Copied++
 	}
 	return counts, nil
+}
+
+// syncSummaries carries the summary cache after the kind pass.
+func syncSummaries(ctx context.Context, src, dst history.SnapshotStore, key history.SnapshotKey, sel map[history.SnapshotKindTag][]history.SnapshotSummary) error {
+	selected := make(map[string]struct{})
+	for _, rows := range sel {
+		for _, row := range rows {
+			selected[rowSummaryKey(row)] = struct{}{}
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+
+	var batch []*snapshot.StreamSummary
+	if local, push := src.(*history.Store); push {
+		// never write current summaries into a newer db
+		if err := historyUsable(local); err != nil {
+			return err
+		}
+		_, batch, err := computeSummaries(ctx, local, key, summarizeOptions{
+			Select: func(row history.SnapshotSummary) bool {
+				_, ok := selected[rowSummaryKey(row)]
+				return ok
+			},
+		}, io.Discard)
+		if err != nil {
+			return err
+		}
+		return dst.PutSummaries(ctx, key, batch)
+	}
+
+	list, err := src.ListSummaries(ctx, key, history.TimeRange{})
+	if err != nil {
+		return err
+	}
+	for _, ss := range list {
+		if _, ok := selected[summaryKey(ss.Kind, ss.Node, ss.ContentHash)]; ok {
+			batch = append(batch, ss)
+		}
+	}
+	// the stores dedupe equal version/source
+	return dst.PutSummaries(ctx, key, batch)
 }
 
 // schemaDepsRefresh reports whether the source has newer dependency metadata.

@@ -24,6 +24,8 @@ type summarizeOptions struct {
 	HasKind bool
 	Node    string
 	Refresh bool
+	// extra filter; sync skips rows whose summary is already current
+	Select func(history.SnapshotSummary) bool
 }
 
 type summarizeCounts struct{ Computed, UpToDate int }
@@ -83,61 +85,81 @@ func snapshotSummarizeCmd(historyDB *string) *cobra.Command {
 }
 
 func runSummarize(ctx context.Context, store *history.Store, key history.SnapshotKey, opts summarizeOptions, progress io.Writer) (summarizeResult, error) {
+	res, _, err := computeSummaries(ctx, store, key, opts, progress)
+	return res, err
+}
+
+// computeSummaries also returns the selected rows' summaries, so a caller need
+// not read them back.
+func computeSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey, opts summarizeOptions, progress io.Writer) (summarizeResult, []*snapshot.StreamSummary, error) {
 	var out summarizeResult
+	var passed []*snapshot.StreamSummary
 	chains, err := summarizeChains(ctx, store, key)
 	if err != nil {
-		return out, err
+		return out, passed, err
 	}
 	existing, err := storedSummaries(ctx, store, key)
 	if err != nil {
-		return out, err
+		return out, passed, err
 	}
 
 	fmt.Fprintf(progress, "Summarizing %s/%s:\n", key.ProjectID, key.DatabaseID)
 	for _, chain := range chains {
-		selected := make([]bool, len(chain.rows))
-		anySelected := false
+		// decided from metadata alone, so a current summary costs no payload decode
+		want := make([]bool, len(chain.rows))
+		anyWant := false
 		for i, row := range chain.rows {
-			selected[i] = opts.selects(row)
-			anySelected = anySelected || selected[i]
+			if !opts.selects(row) {
+				continue
+			}
+			k := rowSummaryKey(row)
+			old := existing[k]
+			if needsSummary(row, old, opts.Refresh) {
+				want[i] = true
+				anyWant = true
+				continue
+			}
+			out[chain.kind.Tag].UpToDate++
+			if old != nil {
+				passed = append(passed, old)
+			}
 		}
-		if !anySelected {
+		if !anyWant {
 			continue
 		}
 
 		// payloads are decoded only for a candidate or for the baseline of one:
-		// --since can skip a whole history without reading it.
+		// --since and current summaries can skip a whole history without reading it.
 		var prev history.StoredSnapshot
 		started := time.Now()
 		for i, row := range chain.rows {
 			if err := ctx.Err(); err != nil {
-				return out, err
+				return out, passed, err
 			}
-			if !selected[i] && !(chain.needsBaseline && i+1 < len(selected) && selected[i+1]) {
+			if !want[i] && !(chain.needsBaseline && i+1 < len(want) && want[i+1]) {
 				continue
 			}
 			cur, err := summarizePayload(ctx, store, key, chain.kind, row)
 			if err != nil {
 				if ctx.Err() != nil {
-					return out, ctx.Err()
+					return out, passed, ctx.Err()
 				}
 				slog.Warn("could not load capture for summary", "kind", chain.kind.String(), "hash", row.ContentHash, "err", err)
 				// the last good payload stays the baseline: one unreadable
 				// capture must not blank out the rest of the stream
 				continue
 			}
-			if selected[i] {
+			if want[i] {
 				counts := &out[chain.kind.Tag]
-				old := existing[summaryKey(chain.kind.Tag.String(), row.NodeLabel, row.ContentHash)]
-				if !needsSummary(chain.kind.Tag, row, cur.Timestamp(), old, opts.Refresh) {
-					counts.UpToDate++
-				} else if err := summarizeAndStore(ctx, store, key, chain.kind, row, prev, cur); err != nil {
+				ss, err := summarizeAndStore(ctx, store, key, chain.kind, row, prev, cur)
+				if err != nil {
 					if ctx.Err() != nil {
-						return out, ctx.Err()
+						return out, passed, ctx.Err()
 					}
 					slog.Warn("could not summarize capture", "kind", chain.kind.String(), "hash", row.ContentHash, "err", err)
 				} else {
 					counts.Computed++
+					passed = append(passed, ss)
 				}
 			}
 			prev = cur
@@ -148,7 +170,7 @@ func runSummarize(ctx context.Context, store *history.Store, key history.Snapsho
 		}
 	}
 	out.print(progress)
-	return out, nil
+	return out, passed, nil
 }
 
 func summarizeChains(ctx context.Context, store *history.Store, key history.SnapshotKey) ([]summarizeChain, error) {
@@ -212,10 +234,9 @@ func storedSummaries(ctx context.Context, store *history.Store, key history.Snap
 	return out, nil
 }
 
-// A summary is current while it describes the canonical row and comes from a
-// payload at least as new. Schema is never current: its payload can be
-// rewritten in place under one hash.
-func needsSummary(tag history.SnapshotKindTag, row history.SnapshotSummary, sourceAt time.Time, old *snapshot.StreamSummary, refresh bool) bool {
+// needsSummary reports whether the stored summary no longer describes the row.
+// Payload time is on the row, so this never decodes.
+func needsSummary(row history.SnapshotSummary, old *snapshot.StreamSummary, refresh bool) bool {
 	if old == nil {
 		return true
 	}
@@ -223,20 +244,23 @@ func needsSummary(tag history.SnapshotKindTag, row history.SnapshotSummary, sour
 	if old.Version > snapshot.SummaryVersion {
 		return false
 	}
-	if tag == history.KindSchema {
+	if refresh {
 		return true
 	}
 	// an owner moved by a twin delete and a refreshed payload both leave a
 	// summary that describes something other than the row in front of us
-	return refresh || !old.TakenAt.Equal(row.Timestamp) || old.SourceAt.Before(sourceAt)
+	return !old.TakenAt.Equal(row.Timestamp) || old.SourceAt.Before(row.PayloadTimestamp)
 }
 
-func summarizeAndStore(ctx context.Context, store *history.Store, key history.SnapshotKey, kind history.SnapshotKind, row history.SnapshotSummary, prev, cur history.StoredSnapshot) error {
+func summarizeAndStore(ctx context.Context, store *history.Store, key history.SnapshotKey, kind history.SnapshotKind, row history.SnapshotSummary, prev, cur history.StoredSnapshot) (*snapshot.StreamSummary, error) {
 	ss, err := summarizeRow(ctx, store, key, kind, row, prev, cur)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return store.PutSummaries(ctx, key, []*snapshot.StreamSummary{ss})
+	if err := store.PutSummaries(ctx, key, []*snapshot.StreamSummary{ss}); err != nil {
+		return nil, err
+	}
+	return ss, nil
 }
 
 func summarizeRow(ctx context.Context, store *history.Store, key history.SnapshotKey, kind history.SnapshotKind, row history.SnapshotSummary, prev, cur history.StoredSnapshot) (*snapshot.StreamSummary, error) {
@@ -284,6 +308,9 @@ func summarizeRow(ctx context.Context, store *history.Store, key history.Snapsho
 }
 
 func (o summarizeOptions) selects(row history.SnapshotSummary) bool {
+	if o.Select != nil && !o.Select(row) {
+		return false
+	}
 	if o.Since != nil && row.Timestamp.Before(*o.Since) {
 		return false
 	}
@@ -294,8 +321,7 @@ func (o summarizeOptions) selects(row history.SnapshotSummary) bool {
 }
 
 func (r summarizeResult) print(w io.Writer) {
-	fmt.Fprintf(w, "  schema:   %d computed; schema summaries are always refreshed\n", r[history.KindSchema].Computed)
-	for _, tag := range []history.SnapshotKindTag{history.KindPlanner, history.KindActivity, history.KindQuery} {
+	for _, tag := range []history.SnapshotKindTag{history.KindSchema, history.KindPlanner, history.KindActivity, history.KindQuery} {
 		counts := r[tag]
 		fmt.Fprintf(w, "  %-10s%d computed, %d up to date\n", tag.String()+":", counts.Computed, counts.UpToDate)
 	}
@@ -304,4 +330,8 @@ func (r summarizeResult) print(w io.Writer) {
 // kind and node scope the key: one hash can exist on several nodes.
 func summaryKey(kind, node, hash string) string {
 	return kind + "\x00" + node + "\x00" + hash
+}
+
+func rowSummaryKey(row history.SnapshotSummary) string {
+	return summaryKey(row.Kind.Tag.String(), row.NodeLabel, row.ContentHash)
 }
