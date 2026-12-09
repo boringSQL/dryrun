@@ -228,7 +228,16 @@ The primary captures schema (at most once a day), planner, activity and query. R
 dryrun snapshot list
 ```
 
-Each row prints its `kind` (`schema` / `planner_stats` / `activity_stats`), `node_label` for activity rows, and the `schema_ref_hash` linking activity to schema. The MCP `describe_table` node breakdown then exposes per-node `idx_scan` for any table.
+The default view groups captures under the schema version they were taken with, so it reads like `git log`. Each capture gets an indented summary line:
+
+```
+    captured  2026-12-08 09:15  primary
+              planner 2 stats drift; activity 1 dead ≥20%, query +3 −1 12.4s
+```
+
+Summaries are computed by `snapshot push`/`pull` and by `dryrun snapshot summarize [--since] [--refresh]` — never at capture, never at list time. An empty cache prints `run dryrun snapshot summarize to annotate captures`. `--json` keeps one row per stored stream and adds `summary` where one exists.
+
+The capture lines name the nodes that were captured; the MCP `describe_table` node breakdown then exposes per-node `idx_scan` for any table.
 
 ---
 
