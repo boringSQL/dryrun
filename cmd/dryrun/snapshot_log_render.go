@@ -21,8 +21,8 @@ const (
 	onelineWidth    = 100
 )
 
-// streams a capture line can show, in display order
-var summaryKinds = []string{"planner", "activity", "query"}
+// streams a capture line can show, most actionable first
+var summaryKinds = []string{"query", "activity", "planner"}
 
 type (
 	changeLine struct {
@@ -179,34 +179,35 @@ func renderCaptures(w io.Writer, caps []capture) {
 			return
 		}
 		fmt.Fprintf(w, "%s%s  %s\n", lead, c.At.UTC().Format("2006-01-02 15:04"), cmp.Or(strings.Join(c.Nodes, ", "), "planner"))
-		if line := captureSummaryLine(c); line != "" {
-			fmt.Fprintln(w, clip(cont+line, onelineWidth))
+		if line := captureSummaryLine(c, onelineWidth-len(cont)); line != "" {
+			fmt.Fprintln(w, cont+line)
 		}
 	}
 }
 
-// captureSummaryLine puts planner first, then nodes in capture order.
-func captureSummaryLine(c capture) string {
-	var groups []string
-	for _, node := range append([]string{""}, c.Nodes...) {
-		var segs []string
-		for _, kind := range summaryKinds {
-			if ss := lastSummary(c.Summaries, node, kind); ss != nil {
-				if seg := summarySegment(ss); seg != "" {
-					segs = append(segs, seg)
-				}
+// captureSummaryLine drops whole segments from the tail before clipping one.
+func captureSummaryLine(c capture, limit int) string {
+	var segs []string
+	for _, kind := range summaryKinds {
+		for _, node := range append([]string{""}, c.Nodes...) {
+			ss := lastSummary(c.Summaries, node, kind)
+			if ss == nil {
+				continue
 			}
-		}
-		if len(segs) == 0 {
-			continue
-		}
-		if len(c.Nodes) > 1 && node != "" {
-			groups = append(groups, node+": "+strings.Join(segs, ", "))
-		} else {
-			groups = append(groups, strings.Join(segs, ", "))
+			seg := summarySegment(ss)
+			if seg == "" {
+				continue
+			}
+			if len(c.Nodes) > 1 && node != "" {
+				seg = node + ": " + seg
+			}
+			segs = append(segs, seg)
 		}
 	}
-	return strings.Join(groups, "; ")
+	for len(segs) > 1 && len(strings.Join(segs, "; ")) > limit {
+		segs = segs[:len(segs)-1]
+	}
+	return clip(strings.Join(segs, "; "), limit)
 }
 
 // c.Summaries is oldest-first, so the last match is the newest observation.
@@ -242,40 +243,52 @@ func plannerSegment(p *snapshot.PlannerSummary) string {
 	}
 	var parts []string
 	if n := len(p.Drift) + p.More; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d stats drift", n))
+		text := fmt.Sprintf("%d stats drift", n)
+		if len(p.Drift) > 0 {
+			text += " (top " + driftText(p.Drift[0]) + ")"
+		}
+		parts = append(parts, text)
 	}
 	if n := len(p.GUCs) + p.GUCMore; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d guc changed", n))
 	}
 	if len(parts) == 0 {
-		return "planner no drift"
+		return ""
 	}
 	return "planner " + strings.Join(parts, ", ")
+}
+
+func driftText(d snapshot.DriftRow) string {
+	parts := []string{d.Object}
+	if d.Metric != "" {
+		parts = append(parts, d.Metric)
+	}
+	if d.Pct != nil {
+		parts = append(parts, fmt.Sprintf("%+.0f%%", *d.Pct))
+	}
+	return strings.Join(parts, " ")
 }
 
 func activitySegment(a *snapshot.ActivitySummary) string {
 	var parts []string
 	if a.DeadCount > 0 {
-		parts = append(parts, fmt.Sprintf("%d dead ≥20%%", a.DeadCount))
+		text := fmt.Sprintf("%d dead ≥20%%", a.DeadCount)
+		if len(a.DeadTables) > 0 {
+			text += fmt.Sprintf(" (top %s %.0f%%)", a.DeadTables[0].Table, a.DeadTables[0].Pct*100)
+		}
+		parts = append(parts, text)
 	}
-	if unread(a.PeersReadOK) {
-		parts = append(parts, "lag unknown")
-	} else if a.ReplicaLagBytes != nil && *a.ReplicaLagBytes >= 1<<20 {
+	if a.ReplicaLagBytes != nil && *a.ReplicaLagBytes >= 1<<20 {
 		parts = append(parts, "lag "+humanBytes(*a.ReplicaLagBytes))
-	}
-	if unread(a.SlotsReadOK) {
-		parts = append(parts, "slots unknown")
 	}
 	if a.InactiveCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d inactive slots", a.InactiveCount))
 	}
-	if !a.XminRead {
-		parts = append(parts, "xmin unknown")
-	} else if a.XminAge != nil && *a.XminAge >= 1_000_000 {
+	if a.XminRead && a.XminAge != nil && *a.XminAge >= 1_000_000 {
 		parts = append(parts, fmt.Sprintf("xmin age %d", *a.XminAge))
 	}
 	if len(parts) == 0 {
-		return "activity no flags"
+		return ""
 	}
 	return "activity " + strings.Join(parts, ", ")
 }
@@ -300,7 +313,7 @@ func querySegment(q *snapshot.QuerySummary) string {
 	case q.Grew+q.Shrank > 0:
 		text = fmt.Sprintf("query %d moved %s", q.Grew+q.Shrank, summaryDur(q.TimeDeltaMs))
 	default:
-		text = "query flat"
+		return ""
 	}
 	var suf []string
 	if q.Evicted > 0 {
@@ -326,9 +339,6 @@ func querySegment(q *snapshot.QuerySummary) string {
 	}
 	return text
 }
-
-// unread reports a tri-state read that is missing or failed.
-func unread(ok *bool) bool { return ok == nil || !*ok }
 
 func summaryDur(ms float64) string {
 	d := time.Duration(math.Abs(ms)) * time.Millisecond

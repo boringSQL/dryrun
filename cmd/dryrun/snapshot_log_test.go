@@ -232,16 +232,16 @@ func TestRenderCaptureSummaries(t *testing.T) {
 				}),
 				sum("query", "primary", "", query(3, 1, 12400)),
 			}},
-			"planner 2 stats drift; activity 1 dead ≥20%, query +3 −1 12.4s",
+			"query +3 −1 12.4s; activity 1 dead ≥20%; planner 2 stats drift (top public.t.c)",
 		},
 		{
-			"two nodes get a label, planner stays bare",
+			"two nodes get a label",
 			capture{At: logT0, Nodes: []string{"primary", "replica"}, Summaries: []*snapshot.StreamSummary{
 				sum("planner", "", "", func(ss *snapshot.StreamSummary) { ss.Planner = &snapshot.PlannerSummary{} }),
 				sum("query", "primary", "", query(3, 1, 12400)),
 				sum("query", "replica", "", query(5, 0, 840)),
 			}},
-			"planner no drift; primary: query +3 −1 12.4s; replica: query +5 840ms",
+			"primary: query +3 −1 12.4s; replica: query +5 840ms",
 		},
 		{
 			"pool members render once, newest wins",
@@ -252,13 +252,13 @@ func TestRenderCaptureSummaries(t *testing.T) {
 			"query +4 800ms",
 		},
 		{
-			"unknown gauges are not healthy",
+			"unknown gauges are omitted",
 			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
 				sum("activity", "primary", "", func(ss *snapshot.StreamSummary) {
 					ss.Activity = &snapshot.ActivitySummary{}
 				}),
 			}},
-			"activity lag unknown, slots unknown, xmin unknown",
+			"",
 		},
 		{
 			"markers render and the line clips",
@@ -287,7 +287,10 @@ func TestRenderCaptureSummaries(t *testing.T) {
 			var buf bytes.Buffer
 			renderCaptures(&buf, []capture{tc.c})
 			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
-			got := strings.TrimPrefix(lines[len(lines)-1], strings.Repeat(" ", len(captureLead)))
+			var got string
+			if len(lines) > 1 {
+				got = strings.TrimPrefix(lines[len(lines)-1], strings.Repeat(" ", len(captureLead)))
+			}
 			if got != tc.want {
 				t.Errorf("summary line = %q, want %q", got, tc.want)
 			}
