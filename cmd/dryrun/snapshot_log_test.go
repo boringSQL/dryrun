@@ -300,6 +300,25 @@ func TestRenderCaptureSummaries(t *testing.T) {
 
 // The wiring: buildLog attaches the canonical summary and the trailer follows
 // the loaded count.
+func TestSummaryDur(t *testing.T) {
+	cases := []struct {
+		ms   float64
+		want string
+	}{
+		{840, "840ms"},
+		{12400, "12.4s"},
+		{1271753.68, "21m"},
+		{3361942.43, "56m"},
+		{3959627.27, "1h05m"},
+		{4531149.21, "1h15m"},
+	}
+	for _, tc := range cases {
+		if got := summaryDur(tc.ms); got != tc.want {
+			t.Errorf("summaryDur(%v) = %q, want %q", tc.ms, got, tc.want)
+		}
+	}
+}
+
 func TestBuildLogSummaryWiring(t *testing.T) {
 	ctx := context.Background()
 	store := openSQLite(t)

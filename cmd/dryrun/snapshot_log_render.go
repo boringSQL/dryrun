@@ -355,10 +355,15 @@ func querySegment(q *snapshot.QuerySummary) string {
 
 func summaryDur(ms float64) string {
 	d := time.Duration(math.Abs(ms)) * time.Millisecond
-	if d >= time.Second {
+	switch {
+	case d < time.Second:
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	case d < time.Minute:
 		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", d/time.Minute)
 	}
-	return fmt.Sprintf("%dms", d.Milliseconds())
+	return fmt.Sprintf("%dh%02dm", d/time.Hour, (d%time.Hour)/time.Minute)
 }
 
 func renderSummaryTrailer(w io.Writer, lg schemaLog) {
