@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
 
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/boringsql/dryrun/internal/history"
@@ -20,11 +22,11 @@ type listRow struct {
 
 func snapshotListCmd(historyDB *string) *cobra.Command {
 	var (
-		node, kind, since  string
-		limit              int
-		jsonOut, prettyOut bool
-		oneline, patch     bool
-		table              string
+		node, kind, since       string
+		limit                   int
+		jsonOut, prettyOut      bool
+		oneline, patch, noPager bool
+		table                   string
 	)
 
 	cmd := &cobra.Command{
@@ -76,11 +78,14 @@ func snapshotListCmd(historyDB *string) *cobra.Command {
 				fmt.Println(emptyListMessage(node, kind, since, table))
 				return nil
 			}
-			if oneline {
-				renderOneline(os.Stdout, lg)
-				return nil
-			}
-			renderLog(os.Stdout, lg, logView{Captures: kind != "schema", Quiet: node != "" || kind != "", Patch: patch, Table: table})
+			pager := pagerCmd(os.LookupEnv, isatty.IsTerminal(os.Stdout.Fd()), noPager)
+			runPaged(os.Stdout, cmd.ErrOrStderr(), pager, func(w io.Writer) {
+				if oneline {
+					renderOneline(w, lg)
+					return
+				}
+				renderLog(w, lg, logView{Captures: kind != "schema", Quiet: node != "" || kind != "", Patch: patch, Table: table})
+			})
 			return nil
 		},
 	}
@@ -89,6 +94,7 @@ func snapshotListCmd(historyDB *string) *cobra.Command {
 	cmd.Flags().StringVar(&since, "since", "", "schema versions and captures since (7d, 2w, 24h, or 2006-01-02)")
 	cmd.Flags().IntVar(&limit, "limit", 0, "show at most N schema versions (default 20, all with -p; 0 for all); with --json, N rows (default all)")
 	cmd.Flags().BoolVar(&oneline, "oneline", false, "one line per schema version")
+	cmd.Flags().BoolVar(&noPager, "no-pager", false, "print directly, even on a terminal")
 	cmd.Flags().BoolVarP(&patch, "patch", "p", false, "show every change under each version, unfolded (no default --limit)")
 	cmd.Flags().StringVar(&table, "table", "", "only versions that change table NAME; also matches views, functions, types and extensions (schema.name pins the schema)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "output one row per stored snapshot as JSON (not grouped)")
