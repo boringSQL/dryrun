@@ -232,7 +232,8 @@ The default view groups captures under the schema version they were taken with, 
 
 ```
     captured  2026-12-08 09:15  primary
-              query +3 −1 12.4s; activity 1 dead ≥20%; planner 2 stats drift (top public.orders n_distinct +140%)
+              query +3 −1 12.4s; activity 1 dead ≥20%
+              planner 2 stats drift (top public.orders.total n_distinct +140%)
 ```
 
 Summaries are computed by `snapshot push`/`pull` and by `dryrun snapshot summarize [--since] [--refresh]` — never at capture, never at list time. An empty cache prints `run dryrun snapshot summarize to annotate captures`. `--json` keeps one row per stored stream and adds `summary` where one exists.

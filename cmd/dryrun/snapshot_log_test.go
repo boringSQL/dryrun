@@ -232,7 +232,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 				}),
 				sum("query", "primary", "", query(3, 1, 12400)),
 			}},
-			"query +3 −1 12.4s; activity 1 dead ≥20%; planner 2 stats drift (top public.t.c)",
+			"query +3 −1 12.4s; activity 1 dead ≥20%\nplanner 2 stats drift (top public.t.c)",
 		},
 		{
 			"two nodes get a label",
@@ -241,7 +241,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 				sum("query", "primary", "", query(3, 1, 12400)),
 				sum("query", "replica", "", query(5, 0, 840)),
 			}},
-			"primary: query +3 −1 12.4s; replica: query +5 840ms",
+			"primary: query +3 −1 12.4s\nreplica: query +5 840ms",
 		},
 		{
 			"pool members render once, newest wins",
@@ -261,7 +261,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 			"",
 		},
 		{
-			"markers render and the line clips",
+			"markers render",
 			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
 				sum("query", "primary", "", func(ss *snapshot.StreamSummary) {
 					ss.Query = &snapshot.QuerySummary{New: 3, Gone: 1, TimeDeltaMs: 12400,
@@ -269,7 +269,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 						CaptureRuleChanged: true, OwnBaseline: true, ServerChanged: "srv2"}
 				}),
 			}},
-			"query +3 −1 12.4s (2 evicted, 1 uncounted, capped, rule change, own baseline, server …",
+			"query +3 −1 12.4s (2 evicted, 1 uncounted, capped, rule change, own baseline, server changed)",
 		},
 		{
 			"a non-current version is not interpreted",
@@ -287,12 +287,12 @@ func TestRenderCaptureSummaries(t *testing.T) {
 			var buf bytes.Buffer
 			renderCaptures(&buf, []capture{tc.c})
 			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
-			var got string
-			if len(lines) > 1 {
-				got = strings.TrimPrefix(lines[len(lines)-1], strings.Repeat(" ", len(captureLead)))
+			var got []string
+			for _, l := range lines[1:] {
+				got = append(got, strings.TrimPrefix(l, strings.Repeat(" ", len(captureLead))))
 			}
-			if got != tc.want {
-				t.Errorf("summary line = %q, want %q", got, tc.want)
+			if strings.Join(got, "\n") != tc.want {
+				t.Errorf("summary lines = %q, want %q", strings.Join(got, "\n"), tc.want)
 			}
 		})
 	}

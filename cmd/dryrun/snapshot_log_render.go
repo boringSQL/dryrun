@@ -19,6 +19,7 @@ const (
 	foldTableAt     = 5 // child changes before a table collapses to a count
 	headerWidth     = 80
 	onelineWidth    = 100
+	summaryWidth    = 120
 )
 
 // streams a capture line can show, most actionable first
@@ -179,35 +180,47 @@ func renderCaptures(w io.Writer, caps []capture) {
 			return
 		}
 		fmt.Fprintf(w, "%s%s  %s\n", lead, c.At.UTC().Format("2006-01-02 15:04"), cmp.Or(strings.Join(c.Nodes, ", "), "planner"))
-		if line := captureSummaryLine(c, onelineWidth-len(cont)); line != "" {
-			fmt.Fprintln(w, cont+line)
+		if lines := captureSummaryLines(c, summaryWidth-len(cont)); len(lines) > 0 {
+			for _, line := range lines {
+				fmt.Fprintln(w, cont+line)
+			}
 		}
 	}
 }
 
-// captureSummaryLine drops whole segments from the tail before clipping one.
-func captureSummaryLine(c capture, limit int) string {
-	var segs []string
+// captureSummaryLines gives each node one line, planner last.
+func captureSummaryLines(c capture, limit int) []string {
+	var lines []string
+	for _, node := range c.Nodes {
+		var segs []string
+		for _, kind := range summaryKinds {
+			if ss := lastSummary(c.Summaries, node, kind); ss != nil {
+				if seg := summarySegment(ss); seg != "" {
+					segs = append(segs, seg)
+				}
+			}
+		}
+		if len(segs) == 0 {
+			continue
+		}
+		line := strings.Join(segs, "; ")
+		if len(c.Nodes) > 1 {
+			line = node + ": " + line
+		}
+		lines = append(lines, clip(line, limit))
+	}
+	var bare []string
 	for _, kind := range summaryKinds {
-		for _, node := range append([]string{""}, c.Nodes...) {
-			ss := lastSummary(c.Summaries, node, kind)
-			if ss == nil {
-				continue
+		if ss := lastSummary(c.Summaries, "", kind); ss != nil {
+			if seg := summarySegment(ss); seg != "" {
+				bare = append(bare, seg)
 			}
-			seg := summarySegment(ss)
-			if seg == "" {
-				continue
-			}
-			if len(c.Nodes) > 1 && node != "" {
-				seg = node + ": " + seg
-			}
-			segs = append(segs, seg)
 		}
 	}
-	for len(segs) > 1 && len(strings.Join(segs, "; ")) > limit {
-		segs = segs[:len(segs)-1]
+	if len(bare) > 0 {
+		lines = append(lines, clip(strings.Join(bare, "; "), limit))
 	}
-	return clip(strings.Join(segs, "; "), limit)
+	return lines
 }
 
 // c.Summaries is oldest-first, so the last match is the newest observation.
