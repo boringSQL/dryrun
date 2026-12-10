@@ -32,8 +32,13 @@ type (
 
 	capture struct {
 		At        time.Time
-		Nodes     []string // empty for a planner-only capture
+		Nodes     []captureNode
 		Summaries []*snapshot.StreamSummary
+	}
+
+	captureNode struct {
+		Name   string
+		Offset time.Duration
 	}
 
 	schemaLog struct {
@@ -204,8 +209,10 @@ func clusterCaptures(rows []history.SnapshotSummary, sums map[string]*snapshot.S
 		}
 		last = r.Timestamp
 		c := &caps[len(caps)-1]
-		if r.NodeLabel != "" && !slices.Contains(c.Nodes, r.NodeLabel) {
-			c.Nodes = append(c.Nodes, r.NodeLabel)
+		if r.NodeLabel != "" && slices.IndexFunc(c.Nodes, func(n captureNode) bool {
+			return n.Name == r.NodeLabel
+		}) < 0 {
+			c.Nodes = append(c.Nodes, captureNode{Name: r.NodeLabel, Offset: r.Timestamp.Sub(c.At)})
 		}
 		// a summary belongs to the canonical row for its hash, never an older twin
 		if ss := summaryFor(sums, r); ss != nil {

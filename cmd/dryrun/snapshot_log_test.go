@@ -93,11 +93,26 @@ func TestClusterCaptures(t *testing.T) {
 	if len(caps) != 2 {
 		t.Fatalf("got %d captures, want 2: %+v", len(caps), caps)
 	}
-	if got := strings.Join(caps[1].Nodes, ", "); got != "primary, replica-1, replica-2" {
-		t.Errorf("fleet capture nodes = %q", got)
+	wantNodes := []captureNode{
+		{Name: "primary"},
+		{Name: "replica-1", Offset: 81 * time.Second},
+		{Name: "replica-2", Offset: 160 * time.Second},
+	}
+	if len(caps[1].Nodes) != len(wantNodes) {
+		t.Fatalf("fleet capture nodes = %+v, want %+v", caps[1].Nodes, wantNodes)
+	}
+	for i, want := range wantNodes {
+		if caps[1].Nodes[i] != want {
+			t.Errorf("fleet capture node %d = %+v, want %+v", i, caps[1].Nodes[i], want)
+		}
 	}
 	if !caps[0].At.Equal(logT0.Add(time.Hour)) {
 		t.Errorf("captures not newest first: %v", caps[0].At)
+	}
+	var fleet bytes.Buffer
+	renderCaptures(&fleet, caps[1:])
+	if got := fleet.String(); !strings.Contains(got, "primary, replica-1 +1m21s, replica-2 +2m40s") {
+		t.Errorf("fleet capture renders %q, want offsets from the capture start", got)
 	}
 	var buf bytes.Buffer
 	renderCaptures(&buf, clusterCaptures([]history.SnapshotSummary{statsRow(planner, "A", 0)}, nil))
@@ -223,7 +238,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 	}{
 		{
 			"one node, three streams",
-			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+			capture{At: logT0, Nodes: []captureNode{{Name: "primary"}}, Summaries: []*snapshot.StreamSummary{
 				sum("planner", "", "", func(ss *snapshot.StreamSummary) {
 					ss.Planner = &snapshot.PlannerSummary{Drift: []snapshot.DriftRow{{Object: "public.t.c"}}, More: 1}
 				}),
@@ -236,7 +251,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 		},
 		{
 			"two nodes get a label",
-			capture{At: logT0, Nodes: []string{"primary", "replica"}, Summaries: []*snapshot.StreamSummary{
+			capture{At: logT0, Nodes: []captureNode{{Name: "primary"}, {Name: "replica"}}, Summaries: []*snapshot.StreamSummary{
 				sum("planner", "", "", func(ss *snapshot.StreamSummary) { ss.Planner = &snapshot.PlannerSummary{} }),
 				sum("query", "primary", "", query(3, 1, 12400)),
 				sum("query", "replica", "", query(5, 0, 840)),
@@ -245,7 +260,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 		},
 		{
 			"pool members render once, newest wins",
-			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+			capture{At: logT0, Nodes: []captureNode{{Name: "primary"}}, Summaries: []*snapshot.StreamSummary{
 				sum("query", "primary", "old", query(1, 0, 900)),
 				sum("query", "primary", "new", query(4, 0, 800)),
 			}},
@@ -253,7 +268,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 		},
 		{
 			"unknown gauges are omitted",
-			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+			capture{At: logT0, Nodes: []captureNode{{Name: "primary"}}, Summaries: []*snapshot.StreamSummary{
 				sum("activity", "primary", "", func(ss *snapshot.StreamSummary) {
 					ss.Activity = &snapshot.ActivitySummary{}
 				}),
@@ -262,7 +277,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 		},
 		{
 			"markers render",
-			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+			capture{At: logT0, Nodes: []captureNode{{Name: "primary"}}, Summaries: []*snapshot.StreamSummary{
 				sum("query", "primary", "", func(ss *snapshot.StreamSummary) {
 					ss.Query = &snapshot.QuerySummary{New: 3, Gone: 1, TimeDeltaMs: 12400,
 						Evicted: 2, TruncatedEntries: 1, Truncated: true,
@@ -273,7 +288,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 		},
 		{
 			"a non-current version is not interpreted",
-			capture{At: logT0, Nodes: []string{"primary"}, Summaries: []*snapshot.StreamSummary{
+			capture{At: logT0, Nodes: []captureNode{{Name: "primary"}}, Summaries: []*snapshot.StreamSummary{
 				sum("planner", "", "", func(ss *snapshot.StreamSummary) {
 					ss.Version = snapshot.SummaryVersion + 1
 					ss.Planner = &snapshot.PlannerSummary{NoBaseline: true}

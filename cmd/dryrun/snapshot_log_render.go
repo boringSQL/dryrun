@@ -179,7 +179,7 @@ func renderCaptures(w io.Writer, caps []capture) {
 			fmt.Fprintf(w, "%s… %d more since %s\n", lead, len(caps)-i, caps[len(caps)-1].At.UTC().Format("2006-01-02 15:04"))
 			return
 		}
-		fmt.Fprintf(w, "%s%s  %s\n", lead, c.At.UTC().Format("2006-01-02 15:04"), cmp.Or(strings.Join(c.Nodes, ", "), "planner"))
+		fmt.Fprintf(w, "%s%s  %s\n", lead, c.At.UTC().Format("2006-01-02 15:04"), cmp.Or(captureNodeNames(c), "planner"))
 		if lines := captureSummaryLines(c, summaryWidth-len(cont)); len(lines) > 0 {
 			for _, line := range lines {
 				fmt.Fprintln(w, cont+line)
@@ -188,10 +188,22 @@ func renderCaptures(w io.Writer, caps []capture) {
 	}
 }
 
+func captureNodeNames(c capture) string {
+	names := make([]string, len(c.Nodes))
+	for i, n := range c.Nodes {
+		names[i] = n.Name
+		if n.Offset >= time.Second {
+			names[i] += " +" + n.Offset.Round(time.Second).String()
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // captureSummaryLines gives each node one line, planner last.
 func captureSummaryLines(c capture, limit int) []string {
 	var lines []string
-	for _, node := range c.Nodes {
+	for _, n := range c.Nodes {
+		node := n.Name
 		var segs []string
 		for _, kind := range summaryKinds {
 			if ss := lastSummary(c.Summaries, node, kind); ss != nil {
