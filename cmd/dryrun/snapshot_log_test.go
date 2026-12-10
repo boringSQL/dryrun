@@ -373,3 +373,57 @@ func TestBuildLogSummaryWiring(t *testing.T) {
 		t.Errorf("trailer printed %d times, want 1:\n%s", got, buf.String())
 	}
 }
+
+func TestRenderContextVersion(t *testing.T) {
+	pub := "public"
+	v := schemaVersion{
+		Row: schemaRow("abcdef0123", 0), Ref: 2, Lived: 72 * time.Hour, Context: true,
+		Delta: &diff.SchemaDelta{Changes: []diff.Change{
+			{Type: diff.TableAdded, Object: diff.ObjectRef{Kind: "table", Schema: &pub, Name: "t1"}},
+		}},
+		Captures: []capture{{At: logT0.Add(time.Hour), Nodes: []captureNode{{Name: "primary"}}}},
+	}
+
+	var buf bytes.Buffer
+	renderVersion(&buf, v, logView{Captures: true})
+	out := buf.String()
+	if !strings.Contains(out, "introduced before --since") {
+		t.Errorf("context version lacks the marker:\n%s", out)
+	}
+	if strings.Contains(out, "+ table t1") {
+		t.Errorf("context version shows pre-window changes:\n%s", out)
+	}
+	if !strings.Contains(out, "primary") {
+		t.Errorf("context version lost its in-window capture:\n%s", out)
+	}
+
+	buf.Reset()
+	renderVersion(&buf, v, logView{Captures: true, Patch: true})
+	if !strings.Contains(buf.String(), "+ table t1") {
+		t.Errorf("--patch suppresses context changes:\n%s", buf.String())
+	}
+}
+
+func TestBuildLogSinceContext(t *testing.T) {
+	ctx := context.Background()
+	store := openSQLite(t)
+	k := syncKey("acme", "primary")
+	putCaptures(t, store, k,
+		history.WrapSchema(syncTestSchema("sh-0", "appdb", logT0.Add(-48*time.Hour))),
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", logT0)),
+		history.WrapSchema(syncTestSchema("sh-2", "appdb", logT0.Add(72*time.Hour))),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "q-1", "primary", logT0.Add(80*time.Hour))))
+
+	since := logT0.Add(24 * time.Hour)
+	lg, err := buildLog(ctx, store, k, logFilter{Since: &since})
+	must(t, err)
+	if len(lg.Versions) != 2 {
+		t.Fatalf("versions = %d, want sh-2 plus context sh-1: %+v", len(lg.Versions), lg.Versions)
+	}
+	if lg.Versions[0].Context {
+		t.Error("sh-2 predates --since in the log; it does not")
+	}
+	if !lg.Versions[1].Context {
+		t.Error("sh-1 kept by its in-window capture is not marked context")
+	}
+}

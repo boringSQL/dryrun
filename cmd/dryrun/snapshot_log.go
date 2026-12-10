@@ -25,6 +25,7 @@ type (
 		Ref      int // latest~Ref: offset in the unfiltered schema list
 		Lived    time.Duration
 		Oldest   bool // no parent kept: first capture, or pruned
+		Context  bool // kept only by a capture inside --since; the version predates it
 		Delta    *diff.SchemaDelta
 		DiffErr  error
 		Captures []capture // newest first
@@ -98,7 +99,8 @@ func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 		if f.Since != nil && row.Timestamp.Before(*f.Since) && len(caps) == 0 {
 			continue
 		}
-		v := schemaVersion{Row: row, Ref: i, Oldest: i == len(rows)-1, Captures: caps}
+		v := schemaVersion{Row: row, Ref: i, Oldest: i == len(rows)-1, Captures: caps,
+			Context: f.Since != nil && row.Timestamp.Before(*f.Since)}
 		if i > 0 {
 			v.Lived = rows[i-1].Timestamp.Sub(row.Timestamp)
 		}

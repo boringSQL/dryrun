@@ -73,9 +73,13 @@ func renderVersion(w io.Writer, v schemaVersion, view logView) {
 	if v.Ref > 0 {
 		date += " · lived " + fmtLived(v.Lived)
 	}
+	if v.Context {
+		date += " · introduced before --since"
+	}
 	fmt.Fprintln(w, date)
 
 	switch {
+	case v.Context && !view.Patch && view.Table == "":
 	case v.DiffErr != nil:
 		fmt.Fprintf(w, "    diff unavailable: %v\n", v.DiffErr)
 	case v.Delta.IsEmpty() && !v.Oldest:
