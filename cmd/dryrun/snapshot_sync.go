@@ -666,19 +666,52 @@ func syncSummaries(ctx context.Context, src, dst history.SnapshotStore, key hist
 		return err
 	}
 	for _, ss := range list {
-		if _, ok := selected[summaryKey(ss.Kind, ss.Node, ss.ContentHash)]; ok {
+		if _, ok := selected[summaryKey(ss.Kind, ss.Node, ss.ContentHash)]; ok && !baselineless(ss) {
 			batch = append(batch, ss)
 		}
 	}
 	// the stores dedupe equal version/source
-	return dst.PutSummaries(ctx, key, batch)
+	if err := dst.PutSummaries(ctx, key, batch); err != nil {
+		return err
+	}
+
+	local, ok := dst.(*history.Store)
+	if !ok {
+		return nil
+	}
+	// never write current summaries into a newer db
+	if err := historyUsable(local); err != nil {
+		return err
+	}
+	existing, err := storedSummaries(ctx, local, key)
+	if err != nil {
+		return err
+	}
+	// A missing or baseline-less local body is recomputed; the local chain may
+	// hold a predecessor the publisher lacked.
+	_, _, err = computeSummaries(ctx, local, key, summarizeOptions{
+		Refresh: true,
+		Select: func(row history.SnapshotSummary) bool {
+			if row.Kind.Tag != history.KindPlanner && row.Kind.Tag != history.KindQuery {
+				return false
+			}
+			if _, ok := selected[rowSummaryKey(row)]; !ok {
+				return false
+			}
+			old := existing[rowSummaryKey(row)]
+			return old == nil || baselineless(old)
+		},
+	}, io.Discard)
+	return err
 }
 
 // A no-baseline body would clobber a real destination summary.
 func dropBaselineless(batch []*snapshot.StreamSummary) []*snapshot.StreamSummary {
-	return slices.DeleteFunc(batch, func(ss *snapshot.StreamSummary) bool {
-		return ss.Planner != nil && ss.Planner.NoBaseline || ss.Query != nil && ss.Query.NoBaseline
-	})
+	return slices.DeleteFunc(batch, baselineless)
+}
+
+func baselineless(ss *snapshot.StreamSummary) bool {
+	return ss.Planner != nil && ss.Planner.NoBaseline || ss.Query != nil && ss.Query.NoBaseline
 }
 
 // schemaDepsRefresh reports whether the source has newer dependency metadata.

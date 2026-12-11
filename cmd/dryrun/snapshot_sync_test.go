@@ -825,6 +825,107 @@ func TestSyncPushSkipsBaselinelessSummaries(t *testing.T) {
 	}
 }
 
+// Pull rebuilds a no-baseline body from the local predecessor instead of
+// importing it.
+func TestSyncPullRecomputesBaselinelessSummaries(t *testing.T) {
+	ctx := context.Background()
+	remote, dst := openFS(t), openSQLite(t)
+	k := syncKey("acme", "primary")
+	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	taken := t1.Add(time.Hour)
+
+	putCaptures(t, dst, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", t1.Add(-time.Hour))),
+		history.WrapPlanner(syncTestPlanner("sh-1", "pl-1", "appdb", t1)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-1", "primary", t1)),
+	)
+	for _, s := range []history.StoredSnapshot{
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", t1.Add(-time.Hour))),
+		history.WrapPlanner(syncTestPlanner("sh-1", "pl-2", "appdb", taken)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-2", "primary", taken)),
+	} {
+		if _, err := remote.Put(ctx, k, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// what an old push left behind: the remote never saw pl-1 or qs-1
+	if err := remote.PutSummaries(ctx, k, []*snapshot.StreamSummary{
+		{Kind: "planner", SchemaRef: "sh-1", ContentHash: "pl-2",
+			TakenAt: taken, SourceAt: taken, Version: snapshot.SummaryVersion,
+			Planner: &snapshot.PlannerSummary{NoBaseline: true}},
+		{Kind: "query", Node: "primary", SchemaRef: "sh-1", ContentHash: "qs-2",
+			TakenAt: taken, SourceAt: taken, Version: snapshot.SummaryVersion,
+			Query: &snapshot.QuerySummary{NoBaseline: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := syncKeys(ctx, remote, dst, []history.SnapshotKey{k}, pullScope{latest: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := summaryOf(t, dst, k, history.KindPlanner, "", "pl-2"); got == nil || got.Planner == nil ||
+		got.Planner.NoBaseline || got.Planner.FromHash != "pl-1" {
+		t.Errorf("planner summary = %+v, want recomputed from pl-1", got)
+	}
+	if got := summaryOf(t, dst, k, history.KindQuery, "primary", "qs-2"); got == nil || got.Query == nil ||
+		got.Query.NoBaseline || got.Query.FromHash != "qs-1" {
+		t.Errorf("query summary = %+v, want recomputed from qs-1", got)
+	}
+
+	// a real local body must survive a repeat pull untouched
+	if before := summaryOf(t, dst, k, history.KindPlanner, "", "pl-2"); before == nil {
+		t.Fatal("planner summary vanished after recompute")
+	} else if _, err := syncKeys(ctx, remote, dst, []history.SnapshotKey{k}, pullScope{latest: true}); err != nil {
+		t.Fatal(err)
+	} else if after := summaryOf(t, dst, k, history.KindPlanner, "", "pl-2"); after == nil ||
+		!after.ComputedAt.Equal(before.ComputedAt) {
+		t.Errorf("repeat pull rewrote a real summary: %s -> %+v", before.ComputedAt, after)
+	}
+}
+
+// Ephemeral publisher drops the summary, pull recomputes it from the local
+// predecessor.
+func TestSyncPushPullRecomputesSummary(t *testing.T) {
+	ctx := context.Background()
+	k := syncKey("acme", "primary")
+	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	taken := t1.Add(time.Hour)
+
+	dst, remote := openSQLite(t), openFS(t)
+	putCaptures(t, dst, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", t1.Add(-time.Hour))),
+		history.WrapPlanner(syncTestPlanner("sh-1", "pl-1", "appdb", t1)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-1", "primary", t1)),
+	)
+
+	fresh := openSQLite(t)
+	putCaptures(t, fresh, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", t1.Add(-time.Hour))),
+		history.WrapPlanner(syncTestPlanner("sh-1", "pl-2", "appdb", taken)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-2", "primary", taken)),
+	)
+
+	if _, err := syncKeys(ctx, fresh, remote, []history.SnapshotKey{k}, pullScope{latest: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := summaryOn(t, remote, k, "planner", "", "pl-2"); got != nil {
+		t.Fatalf("remote has a planner summary for pl-2; want none: %+v", got.Planner)
+	}
+
+	if _, err := syncKeys(ctx, remote, dst, []history.SnapshotKey{k}, pullScope{latest: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := summaryOf(t, dst, k, history.KindPlanner, "", "pl-2"); got == nil || got.Planner == nil ||
+		got.Planner.FromHash != "pl-1" {
+		t.Errorf("planner summary = %+v, want recomputed from pl-1", got)
+	}
+	if got := summaryOf(t, dst, k, history.KindQuery, "primary", "qs-2"); got == nil || got.Query == nil ||
+		got.Query.FromHash != "qs-1" {
+		t.Errorf("query summary = %+v, want recomputed from qs-1", got)
+	}
+}
+
 // Pull imports the remote summary as-is rather than recomputing it.
 func TestSyncPullImportsSummaries(t *testing.T) {
 	ctx := context.Background()
