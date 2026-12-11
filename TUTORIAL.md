@@ -236,7 +236,7 @@ The default view groups captures under the schema version they were taken with, 
               planner 2 stats drift (top public.orders.total n_distinct +140%)
 ```
 
-Summaries are computed by `snapshot push`/`pull` and by `dryrun snapshot summarize [--since] [--refresh]` — never at capture, never at list time. An empty cache prints `run dryrun snapshot summarize to annotate captures`. `--json` keeps one row per stored stream and adds `summary` where one exists.
+Summary lines come from `snapshot push`/`pull` and `dryrun snapshot summarize [--since] [--refresh]` — never from capture or list. Push skips planner and query summaries that have no baseline, so an ephemeral publisher cannot overwrite a real one with `no baseline`. An empty cache prints `run dryrun snapshot summarize to annotate captures`; `--json` adds `summary` to each stored stream.
 
 The capture lines name the nodes that were captured; the MCP `describe_table` node breakdown then exposes per-node `idx_scan` for any table.
 

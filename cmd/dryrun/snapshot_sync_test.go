@@ -755,10 +755,10 @@ func TestSyncPushCarriesSummaries(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	putCaptures(t, src, k,
 		history.WrapSchema(syncTestSchema("sh-1", "appdb", now.Add(-time.Hour))),
-		history.WrapPlanner(syncTestPlanner("sh-1", "pl-1", "appdb", now)),
 		history.WrapActivity(syncTestActivity("sh-1", "ac-1", "primary", now, false)),
-		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-1", "primary", now)),
 	)
+	putCaptures(t, src, k, planners(now.Add(-time.Hour), "pl-1", "pl-2")...)
+	putCaptures(t, src, k, querySeries(now.Add(-time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour))...)
 
 	if _, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, fullScope()); err != nil {
 		t.Fatal(err)
@@ -766,13 +766,19 @@ func TestSyncPushCarriesSummaries(t *testing.T) {
 
 	for _, want := range []struct{ kind, node, hash string }{
 		{"schema", "", "sh-1"},
-		{"planner", "", "pl-1"},
+		{"planner", "", "pl-2"},
 		{"activity", "primary", "ac-1"},
-		{"query", "primary", "qs-1"},
+		{"query", "primary", "q-1"},
 	} {
 		if ss := summaryOn(t, dst, k, want.kind, want.node, want.hash); ss == nil {
 			t.Errorf("dst has no %s summary for %s", want.kind, want.hash)
 		}
+	}
+	if ss := summaryOn(t, dst, k, "planner", "", "pl-2"); ss.Planner.FromHash != "pl-1" {
+		t.Errorf("pushed planner baseline = %q, want pl-1", ss.Planner.FromHash)
+	}
+	if ss := summaryOn(t, dst, k, "query", "primary", "q-1"); ss.Query.FromHash != "q-0" {
+		t.Errorf("pushed query baseline = %q, want q-0", ss.Query.FromHash)
 	}
 
 	// a converged push must not rewrite the source cache
@@ -785,6 +791,37 @@ func TestSyncPushCarriesSummaries(t *testing.T) {
 	}
 	if after := summaryOn(t, src, k, "schema", "", "sh-1"); !after.ComputedAt.Equal(before.ComputedAt) {
 		t.Errorf("converged push recomputed the schema summary: %s -> %s", before.ComputedAt, after.ComputedAt)
+	}
+}
+
+// An ephemeral publisher must not publish no-baseline bodies over real ones.
+func TestSyncPushSkipsBaselinelessSummaries(t *testing.T) {
+	ctx := context.Background()
+	src, dst := openSQLite(t), openFS(t)
+	k := syncKey("acme", "primary")
+	now := time.Now().UTC().Truncate(time.Second)
+	putCaptures(t, src, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", now.Add(-time.Hour))),
+		history.WrapPlanner(syncTestPlanner("sh-1", "pl-1", "appdb", now)),
+		history.WrapActivity(syncTestActivity("sh-1", "ac-1", "primary", now, false)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "qs-1", "primary", now)),
+	)
+
+	if _, err := syncKeys(ctx, src, dst, []history.SnapshotKey{k}, fullScope()); err != nil {
+		t.Fatal(err)
+	}
+
+	if ss := summaryOn(t, dst, k, "planner", "", "pl-1"); ss != nil {
+		t.Errorf("baselineless planner summary was pushed: %+v", ss.Planner)
+	}
+	if ss := summaryOn(t, dst, k, "query", "primary", "qs-1"); ss != nil {
+		t.Errorf("baselineless query summary was pushed: %+v", ss.Query)
+	}
+	if ss := summaryOn(t, dst, k, "activity", "primary", "ac-1"); ss == nil {
+		t.Error("activity summary was dropped; it needs no baseline")
+	}
+	if ss := summaryOn(t, dst, k, "schema", "", "sh-1"); ss == nil {
+		t.Error("initial schema summary was dropped; it is not a baseline claim")
 	}
 }
 

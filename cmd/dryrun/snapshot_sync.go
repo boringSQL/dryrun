@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -657,7 +658,7 @@ func syncSummaries(ctx context.Context, src, dst history.SnapshotStore, key hist
 		if err != nil {
 			return err
 		}
-		return dst.PutSummaries(ctx, key, batch)
+		return dst.PutSummaries(ctx, key, dropBaselineless(batch))
 	}
 
 	list, err := src.ListSummaries(ctx, key, history.TimeRange{})
@@ -671,6 +672,13 @@ func syncSummaries(ctx context.Context, src, dst history.SnapshotStore, key hist
 	}
 	// the stores dedupe equal version/source
 	return dst.PutSummaries(ctx, key, batch)
+}
+
+// A no-baseline body would clobber a real destination summary.
+func dropBaselineless(batch []*snapshot.StreamSummary) []*snapshot.StreamSummary {
+	return slices.DeleteFunc(batch, func(ss *snapshot.StreamSummary) bool {
+		return ss.Planner != nil && ss.Planner.NoBaseline || ss.Query != nil && ss.Query.NoBaseline
+	})
 }
 
 // schemaDepsRefresh reports whether the source has newer dependency metadata.
