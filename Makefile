@@ -1,4 +1,4 @@
-.PHONY: build build-static smoke-static docker clean
+.PHONY: build build-static smoke-static docker clean pull-toolchain
 
 VERSION := $(or $(shell git describe --tags --always --dirty 2>/dev/null),dev)
 LDFLAGS := -X github.com/boringsql/dryrun/internal/buildinfo.Version=$(VERSION)
@@ -11,9 +11,17 @@ BASE_IMAGE := $(shell awk '/^FROM /{print $$2}' Dockerfile)
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/dryrun ./cmd/dryrun
 
+# docker hub auth 504s sometimes. retry.
+RETRIES := 5
+pull-toolchain:
+	@n=0; until docker pull --platform linux/$(ARCH) golang:$(GO_VERSION)-alpine; do \
+		n=$$((n+1)); [ $$n -ge $(RETRIES) ] && exit 1; \
+		echo "pull failed, retry $$n/$(RETRIES) in 15s" >&2; sleep 15; \
+	done
+
 # static musl build, also used by release.yml
 # stack-size: musl threads get 128k by default, pg_query recursion segfaults on big exprs
-build-static:
+build-static: pull-toolchain
 	mkdir -p $(dir $(STATIC_BIN))
 	docker run --rm --platform linux/$(ARCH) \
 		-v "$(CURDIR):/src" -w /src \
