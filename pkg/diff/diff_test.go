@@ -279,6 +279,14 @@ func TestDiffSchema_ColumnTypeWidening(t *testing.T) {
 		{"varchar(50)", "text", true},  // bounded varchar to unbounded text widens
 		{"text", "varchar(50)", false}, // clamping text into varchar(50) does not
 		{"int4", "text", false},        // unrelated families: not a widening
+
+		{"varchar(100)", "varchar(10)", false},                                      // same-base narrowing is lossy, not widening
+		{"character varying(10)", "character varying(100)", true},                   // longer bounded varchar widens
+		{"character varying(10)", "character varying", true},                        // bounded to unbounded widens
+		{"character varying(10)", "character varying(10)[]", false},                 // scalar to array is not a widening
+		{"numeric(10,2)", "numeric(10,1)", false},                                   // same-base numeric narrowing
+		{"timestamp(6) without time zone", "timestamp(3) without time zone", false}, // same-base precision narrowing
+		{"vector(3)", "vector(4)", false},                                           // unknown modifier is not a widening
 	}
 	for _, tc := range cases {
 		delta, _ := DiffSchema(mk(tc.from), mk(tc.to))

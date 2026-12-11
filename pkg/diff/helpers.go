@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -63,8 +64,13 @@ func classifyDefault(def *string) DefaultKind {
 func typeWidens(from, to string) bool {
 	f, t := baseType(from), baseType(to)
 	if f == t {
-		return true
+		// same base, only the modifier differs; just a varchar length is safe to compare
+		fl, okf := varcharLen(from)
+		tl, okt := varcharLen(to)
+
+		return okf && okt && fl > 0 && (tl == 0 || tl >= fl)
 	}
+
 	intRank := map[string]int{"int2": 1, "smallint": 1, "int4": 2, "integer": 2, "int": 2, "int8": 3, "bigint": 3}
 	floatRank := map[string]int{"float4": 1, "real": 1, "float8": 2, "double precision": 2}
 	if rf, okf := intRank[f]; okf {
@@ -81,6 +87,23 @@ func typeWidens(from, to string) bool {
 	charFamily := map[string]bool{"varchar": true, "character varying": true, "bpchar": true, "character": true}
 	textTargets := map[string]bool{"text": true, "varchar": true, "character varying": true}
 	return charFamily[f] && textTargets[t]
+}
+
+// 0 = unbounded; arrays and other types are not ok
+func varcharLen(s string) (int, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "character varying" || s == "varchar" {
+		return 0, true
+	}
+	i := strings.IndexByte(s, '(')
+	if i < 0 || !strings.HasSuffix(s, ")") {
+		return 0, false
+	}
+	if base := strings.TrimSpace(s[:i]); base != "varchar" && base != "character varying" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s[i+1 : len(s)-1])
+	return n, err == nil
 }
 
 // baseType strips the length/precision modifier: "varchar(255)" → "varchar".
