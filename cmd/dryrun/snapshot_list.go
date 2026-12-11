@@ -61,7 +61,7 @@ func snapshotListCmd(historyDB *string) *cobra.Command {
 				return fmt.Errorf("--oneline lists schema versions only; it does not combine with --node or --kind")
 			}
 			// schema rows carry no node, so this pair can match nothing (as in --json)
-			if kind == "schema" && node != "" {
+			if !jsonOut && kind == "schema" && node != "" {
 				fmt.Println(emptyListMessage(node, kind, since, table))
 				return nil
 			}
