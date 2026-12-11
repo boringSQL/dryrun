@@ -283,11 +283,21 @@ jobs:
         run: ./mcp-publisher validate
       - name: Authenticate to MCP registry
         run: ./mcp-publisher login github-oidc
-      - name: Publish to MCP registry
-        # npm needs a moment to serve the version the registry is about to fetch
+      # npm is always late to publish new version (causes MCP registry race)
+      - name: Wait for npm to serve the version
         run: |
-          for attempt in 1 2 3; do
+          version="${GITHUB_REF_NAME#v}"
+          for attempt in $(seq 1 20); do
+            npm view "@boringsql/dryrun@$version" version 2>/dev/null | grep -qx "$version" && exit 0
+            echo "npm does not serve $version yet (attempt $attempt/20); waiting 30s"
+            sleep 30
+          done
+          exit 1
+      - name: Publish to MCP registry
+        run: |
+          for attempt in 1 2 3 4 5; do
             ./mcp-publisher publish && exit 0
+            [ "$attempt" = 5 ] && break
             echo "publish attempt $attempt failed; retrying in 30s"
             sleep 30
           done
