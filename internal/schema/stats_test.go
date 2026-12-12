@@ -34,6 +34,15 @@ func livePool(t *testing.T) *pgxpool.Pool {
 	return conn.Pool()
 }
 
+func serverMajor(t *testing.T, ctx context.Context, pool *pgxpool.Pool) int {
+	t.Helper()
+	var num int
+	if err := pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&num); err != nil {
+		t.Fatalf("server_version_num: %v", err)
+	}
+	return num / 10000
+}
+
 // Captures all three shapes against a live database and asserts each has
 // non-empty content (any non-empty Postgres has pg_catalog tables which
 // already trigger pg_stats rows for our standard system schemas filtered

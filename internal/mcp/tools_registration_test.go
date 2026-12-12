@@ -354,6 +354,32 @@ func TestAdviseOffersAnalyzeOnlyWithAConnection(t *testing.T) {
 	})
 }
 
+// explain_query must stay a pure read, with no stats-injection parameter.
+func TestExplainQueryDoesNotOfferStatsInjection(t *testing.T) {
+	srv := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
+	srv.pool = &pgxpool.Pool{}
+
+	list, err := serveOffline(t, srv).ListTools(context.Background(), mcp.ListToolsRequest{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name != "explain_query" {
+			continue
+		}
+		for _, param := range []string{"with_stats", "node"} {
+			if _, ok := tool.InputSchema.Properties[param]; ok {
+				t.Errorf("explain_query still declares %q", param)
+			}
+		}
+		if !strings.Contains(tool.Description, "never injects") {
+			t.Errorf("description no longer rules out stats injection: %q", tool.Description)
+		}
+		return
+	}
+	t.Fatal("explain_query is not registered")
+}
+
 // Passing analyze without a connection has to be told, not dropped: the
 // caller asked for the one thing this mode cannot do.
 func TestAdviseSaysWhenAnalyzeWasIgnored(t *testing.T) {

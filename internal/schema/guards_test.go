@@ -11,9 +11,8 @@ import (
 
 // Live tests for the connection-layer read-only enforcement (PLAN-compliance
 // Item 1). These assert the compliance guarantee itself: every session dryrun
-// opens is read-only with defensive timeouts, an attempted write fails with
-// SQLSTATE 25006, and the one sanctioned writer (InjectStats) can still write
-// through a guarded connection. Gated on TEST_DATABASE_URL like stats_test.go.
+// opens is read-only with defensive timeouts, and an attempted write fails with
+// SQLSTATE 25006. Gated on TEST_DATABASE_URL like stats_test.go.
 
 func liveDryRun(t *testing.T) (*DryRun, context.Context) {
 	t.Helper()
@@ -95,43 +94,6 @@ func TestConnectWithGuards_ZeroDisables(t *testing.T) {
 
 	if got := settingValue(t, ctx, conn, "default_transaction_read_only"); got != "off" {
 		t.Errorf("default_transaction_read_only = %q, want off (guards disabled)", got)
-	}
-}
-
-// Regression guard for the sanctioned writer: InjectStats runs through a
-// guarded (read-only-by-default) connection and must still be able to write,
-// because it opts out with SET TRANSACTION READ WRITE at the top of its tx.
-// Fixture setup/teardown uses a raw unguarded pool, mirroring the reality that
-// only dryrun's own sessions carry the guards.
-func TestInjectStats_WritesThroughGuardedConnection(t *testing.T) {
-	raw := livePool(t)
-	conn, ctx := liveDryRun(t)
-	major := serverMajor(t, ctx, raw)
-
-	if _, err := raw.Exec(ctx, `
-		DROP TABLE IF EXISTS guards_inject;
-		CREATE TABLE guards_inject (id int PRIMARY KEY, v text);
-	`); err != nil {
-		t.Fatalf("setup: %v", err)
-	}
-	t.Cleanup(func() { raw.Exec(ctx, "DROP TABLE IF EXISTS guards_inject") })
-
-	a := &AnnotatedSchema{
-		Schema: &SchemaSnapshot{Tables: []Table{
-			{Schema: "public", Name: "guards_inject", Columns: []Column{{Name: "id"}, {Name: "v"}}},
-		}},
-		Planner: &PlannerStatsSnapshot{Tables: []TableSizingEntry{
-			{Table: qn("public", "guards_inject"), Sizing: TableSizing{Reltuples: 10_000, Relpages: 100}},
-		}},
-	}
-
-	res, err := InjectStats(ctx, conn.Pool(), a, major)
-	if err != nil {
-		t.Fatalf("InjectStats through guarded connection: %v", err)
-	}
-	if res.TablesUpdated != 1 {
-		t.Errorf("TablesUpdated = %d, want 1 (read-only opt-out broken?), warnings: %v",
-			res.TablesUpdated, res.Warnings)
 	}
 }
 

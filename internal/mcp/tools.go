@@ -267,11 +267,9 @@ func (s *Server) registerLiveTools(srv *mcpserver.MCPServer) {
 	slog.Debug("registering online-only tools", "tools", "explain_query,check_drift,columnar_report")
 	srv.AddTool(
 		mcp.NewTool("explain_query",
-			mcp.WithDescription("When you need the real plan for one query: runs EXPLAIN against the connected database. analyze=true runs EXPLAIN ANALYZE, which EXECUTES the query inside a transaction that is always rolled back -- writes do not persist, but their work and any triggers still run. Planner GUCs are replayed via SET LOCAL for plan parity where the snapshot captured them, so the query runs under them (e.g. prod work_mem); older snapshots carry none and get the server's own settings. Requires a connection, so it is absent in offline mode. It returns the plan; pass it to advise as plan_json to have it interpreted."),
+			mcp.WithDescription("When you need the real plan for one query: runs EXPLAIN against the connected database. analyze=true runs EXPLAIN ANALYZE, which EXECUTES the query inside a transaction that is always rolled back -- writes do not persist, but their work and any triggers still run. Planner GUCs are replayed via SET LOCAL for plan parity where the snapshot captured them, so the query runs under them (e.g. prod work_mem); older snapshots carry none and get the server's own settings. Requires a connection, so it is absent in offline mode. It never injects or writes catalog statistics. It returns the plan; pass it to advise as plan_json to have it interpreted."),
 			mcp.WithString("sql", mcp.Required(), mcp.Description("SQL query.")),
 			mcp.WithBoolean("analyze", mcp.Description("Run EXPLAIN ANALYZE (executes the query).")),
-			mcp.WithBoolean("with_stats", mcp.Description("Inject snapshot stats before EXPLAIN.")),
-			mcp.WithString("node", mcp.Description("Which node's stats to use (multi-node only).")),
 			mcp.WithBoolean("pgmustard", mcp.Description("Submit plan to pgMustard for extra tips.")),
 			annLiveExec,
 		),

@@ -15,7 +15,7 @@ split:
 
 | Mode | Who runs it | Touches the database? | Needs credentials? |
 |------|-------------|-----------------------|--------------------|
-| **CLI** (`init`, `probe`, `dump-schema`, `drift`, `snapshot take/diff`, `stats apply`) | DBA / CI | Yes | Yes |
+| **CLI** (`init`, `probe`, `dump-schema`, `drift`, `snapshot take/diff`) | DBA / CI | Yes | Yes |
 | **MCP + offline tools** (`mcp-serve`, `lint`, `import`, `snapshot list/push/pull`) | Agent / developer | No | No |
 
 The captured file is the boundary. The CLI writes it against
@@ -45,9 +45,11 @@ as an agent.
   `snapshot take`, `snapshot diff`. Connect read-only. Use the included
   `dryrun-readonly-role.sql`. Never SUPERUSER, never the app role. Pass
   `DATABASE_URL` via environment, not flags.
-- **Local-writing**: `stats apply` mutates planner stats on local or
-  dev database so `EXPLAIN` matches production shape. Never point it at
-  production.
+
+Every CLI command is read-only. To get production-shaped `EXPLAIN`
+plans, export the snapshot and load its statistics into a throwaway
+local database with [`stuntdb`](https://github.com/boringSQL/stuntdb):
+`dryrun snapshot export --facts -o prod.facts && stuntdb up prod.facts`.
 
 Read-only is enforced, not just recommended. Every session DryRun opens
 sets `default_transaction_read_only = on` plus defensive timeouts
@@ -62,10 +64,9 @@ are independent layers, and the test suite asserts each one: a write
 through the default connection path fails with SQLSTATE `25006`, a
 privileged role is refused, and the session GUCs are actually set.
 
-The one sanctioned writer is `stats apply` (and the MCP
-`explain_query` stats-injection path against a dev database): it opts
-out per-transaction with an explicit `SET TRANSACTION READ WRITE`, so
-the session default stays read-only even on that connection.
+No command can write to a PostgreSQL catalog. The connection layer makes
+every session read-only, and there is no sanctioned writer that opts out:
+`EXPLAIN` runs in a rolled-back transaction and never injects statistics.
 
 Of the prod-reading commands, `init` and `snapshot take` write the
 shared `history.db`. Both apply the masking policy in-process *before*

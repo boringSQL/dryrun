@@ -79,7 +79,7 @@ func updateNoticeEnabled(commandPath, version string) bool {
 
 func shouldRefreshUpdate(commandPath string) bool {
 	switch commandPath {
-	case "init", "probe", "dump-schema", "drift", "stats apply",
+	case "init", "probe", "dump-schema", "drift",
 		"snapshot capture", "snapshot push", "snapshot pull":
 		return true
 	}

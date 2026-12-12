@@ -278,7 +278,7 @@ The block is project-wide, not per profile or node. It is read when `snapshot di
 stale_after = "72h"
 ```
 
-Commands that read a stored snapshot (`lint`, `check`, `stats apply`) warn when its newest data is older than this. The default is 72 hours, long enough to cover a weekend without a capture. Set it to `"0"` to silence the warning, or to any duration (`48h`, `3d`, `2w`). `DRYRUN_NO_STALE_WARNING=1` silences it for one environment without touching the config.
+Commands that read a stored snapshot (`lint`, `check`) warn when its newest data is older than this. The default is 72 hours, long enough to cover a weekend without a capture. Set it to `"0"` to silence the warning, or to any duration (`48h`, `3d`, `2w`). `DRYRUN_NO_STALE_WARNING=1` silences it for one environment without touching the config.
 
 Age is the newest of the schema payload's capture time, the newest row per stream, and the last successful local capture attempt. That means an unchanged schema that is still being captured does not warn, and neither does a snapshot refreshed by `snapshot pull` with the same content hash. A single fresh replica hides stagnation elsewhere, so use `snapshot nodes` when per-node staleness matters.
 

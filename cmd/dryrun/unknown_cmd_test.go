@@ -71,6 +71,25 @@ func TestRejectUnknownSubcommands(t *testing.T) {
 	}
 }
 
+// stats apply is a deprecation stub: parseable, but it must never touch a database.
+func TestStatsApplyIsHardDeprecated(t *testing.T) {
+	root := &cobra.Command{Use: "dryrun"}
+	root.AddCommand(statsCmd())
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"stats", "apply"})
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("stats apply succeeded; dryrun must not write to PostgreSQL")
+	}
+	for _, w := range []string{"no longer writes", "snapshot export --facts", "stuntdb up"} {
+		if !strings.Contains(err.Error(), w) {
+			t.Errorf("error %q missing %q", err, w)
+		}
+	}
+}
+
 // Each removed path must hang off a group that still exists, and must not shadow
 // a live subcommand of the same name (which would never be reached by the hint).
 func TestRemovedCommandsPointAtLiveGroups(t *testing.T) {

@@ -405,7 +405,7 @@ masks_file = "profile-masks.yml"
 // project id — silently routing reads and writes to the wrong history bucket.
 //
 // resolveSnapshotKey feeds every history-touching command (init, snapshot
-// take/list/diff, stats apply, mcp-serve), so a divergent key here means a
+// take/list/diff, mcp-serve), so a divergent key here means a
 // command run with --db cannot see snapshots a command run without it stored,
 // and vice versa.
 func TestResolveSnapshotKeyDBOverrideKeepsProfileDatabaseID(t *testing.T) {

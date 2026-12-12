@@ -413,54 +413,16 @@ func profileCmd() *cobra.Command {
 	return cmd
 }
 
+// stats apply is a deprecation stub; stats injection moved to stuntdb.
 func statsCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "stats", Short: "Manage statistics injection"}
+	cmd := &cobra.Command{Use: "stats", Short: "Statistics injection (removed; moved to stuntdb)"}
 
 	applyCmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Inject production planner stats into local database for realistic EXPLAIN plans",
+		Short: "Removed: export the snapshot and let stuntdb load it",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, conn, err := connectDB()
-			if err != nil {
-				return err
-			}
-			defer conn.Close()
-
-			probe, err := conn.Probe(ctx)
-			if err != nil {
-				return fmt.Errorf("probe: %w", err)
-			}
-
-			store, err := openHistoryStore("")
-			if err != nil {
-				return fmt.Errorf("open history store: %w", err)
-			}
-			defer store.Close()
-
-			key := resolveSnapshotKey()
-			annotated, err := store.GetAnnotated(cmd.Context(), key, history.NewRefLatest())
-			if err != nil {
-				return fmt.Errorf("load annotated snapshot from history: %w", err)
-			}
-			if annotated.Schema != nil {
-				warnIfSnapshotStale(cmd.Context(), cmd.ErrOrStderr(), store, key, annotated.Schema.Timestamp)
-			}
-
-			if err := schema.CanInjectStats(annotated); err != nil {
-				return err
-			}
-
-			result, err := schema.InjectStats(ctx, conn.Pool(), annotated, probe.Version.Major)
-			if err != nil {
-				return err
-			}
-
-			fmt.Fprintf(os.Stderr, "Stats applied (%s): %d tables, %d indexes, %d columns, %d extended stats updated\n",
-				result.Method, result.TablesUpdated, result.IndexesUpdated, result.ColumnsUpdated, result.ExtendedStatsUpdated)
-			for _, w := range result.Warnings {
-				fmt.Fprintf(os.Stderr, "  warning: %s\n", w)
-			}
-			return nil
+			cmd.SilenceUsage = true
+			return fmt.Errorf("dryrun no longer writes to PostgreSQL. Export the snapshot and load it into a throwaway database instead:\n  dryrun snapshot export --facts -o prod.facts\n  stuntdb up prod.facts")
 		},
 	}
 

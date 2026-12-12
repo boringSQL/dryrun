@@ -13,16 +13,15 @@ import (
 
 type (
 	ExplainResult struct {
-		Plan          PlanNode             `json:"plan"`
-		TotalCost     float64              `json:"total_cost"`
-		EstimatedRows float64              `json:"estimated_rows"`
-		Warnings      []PlanWarning        `json:"warnings"`
-		Execution     *ExecutionStats      `json:"execution,omitempty"`
-		StatsInjected *schema.InjectResult `json:"stats_injected,omitempty"`
-		GucsReplayed  []string             `json:"gucs_replayed,omitempty"`
-		GucsSkipped   []SkippedGuc         `json:"gucs_skipped,omitempty"`
-		PgMustardTips []pgmustard.Tip      `json:"pgmustard_tips,omitempty"`
-		RawPlanJSON   json.RawMessage      `json:"-"`
+		Plan          PlanNode        `json:"plan"`
+		TotalCost     float64         `json:"total_cost"`
+		EstimatedRows float64         `json:"estimated_rows"`
+		Warnings      []PlanWarning   `json:"warnings"`
+		Execution     *ExecutionStats `json:"execution,omitempty"`
+		GucsReplayed  []string        `json:"gucs_replayed,omitempty"`
+		GucsSkipped   []SkippedGuc    `json:"gucs_skipped,omitempty"`
+		PgMustardTips []pgmustard.Tip `json:"pgmustard_tips,omitempty"`
+		RawPlanJSON   json.RawMessage `json:"-"`
 	}
 
 	PlanWarning struct {

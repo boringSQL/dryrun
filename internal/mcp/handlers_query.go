@@ -7,7 +7,6 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 
-	"github.com/boringsql/dryrun/internal/dryrun"
 	"github.com/boringsql/dryrun/internal/query"
 	"github.com/boringsql/dryrun/internal/schema"
 )
@@ -46,43 +45,9 @@ func (s *Server) handleExplainQuery(ctx context.Context, req mcp.CallToolRequest
 	}
 	snap, _ := s.getSchema()
 
-	withStats := getBoolArg(req, "with_stats")
-
-	var injectResult *schema.InjectResult
-
-	if withStats {
-		annotated, err := s.getAnnotated()
-		if err != nil {
-			return errResult("no annotated schema available for stats injection"), nil
-		}
-		if err := schema.CanInjectStats(annotated); err != nil {
-			return errResult(fmt.Sprintf("cannot inject stats: %v", err)), nil
-		}
-		pgVer, err := dryrun.ParsePgVersion(snap.PgVersion)
-		if err != nil {
-			return errResult(fmt.Sprintf("cannot parse PG version: %v", err)), nil
-		}
-		injectResult, err = schema.InjectStats(ctx, pool, annotated, pgVer.Major)
-		if err != nil {
-			return errResult(fmt.Sprintf("stats injection failed: %v", err)), nil
-		}
-	}
-
 	result, err := query.ExplainQuery(ctx, pool, getArg(req, "sql"), getBoolArg(req, "analyze"), snap)
 	if err != nil {
 		return errResult(fmt.Sprintf("EXPLAIN failed: %v", err)), nil
-	}
-
-	result.StatsInjected = injectResult
-
-	// surface injection tripwires (pg_regresql not loaded, degenerate reltuples)
-	// into plan warnings; StatsInjected.warnings alone never reaches the hint
-	if injectResult != nil {
-		for _, w := range injectResult.Warnings {
-			result.Warnings = append(result.Warnings, query.PlanWarning{
-				Severity: "warning", Message: w, NodeType: "stats_injection",
-			})
-		}
 	}
 
 	if getBoolArg(req, "pgmustard") {
@@ -94,8 +59,6 @@ func (s *Server) handleExplainQuery(ctx context.Context, req mcp.CallToolRequest
 		switch {
 		case !getBoolArg(req, "analyze"):
 			addPgmWarn("pgMustard requires EXPLAIN ANALYZE output with timings; re-run with analyze: true")
-		case withStats:
-			addPgmWarn("pgMustard tips are not useful with injected stats: ANALYZE timings reflect local data, not production")
 		case !s.pgmustardClient.HasKey():
 			addPgmWarn("pgMustard API key not configured; set pgmustard_api_key in dryrun.toml [services] or PGMUSTARD_API_KEY env var")
 		default:
@@ -109,9 +72,7 @@ func (s *Server) handleExplainQuery(ctx context.Context, req mcp.CallToolRequest
 	}
 
 	hint := ""
-	if injectResult != nil && len(injectResult.Warnings) > 0 {
-		hint = "Stats injection reported warnings; the plan may not reflect production. Check stats_injected.warnings before trusting row estimates."
-	} else if len(result.Warnings) > 0 {
+	if len(result.Warnings) > 0 {
 		hint = "Warnings detected. Use advise for index suggestions and actionable recommendations."
 	}
 	return s.metaJSONResult(result, "", hint, nil), nil

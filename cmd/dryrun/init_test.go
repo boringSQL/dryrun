@@ -175,7 +175,7 @@ func (s *stubWriter) PutQueryStats(_ context.Context, _ history.SnapshotKey, q *
 // Drives runInitCapture across the three v0.6 branches: primary, replica
 // (refused), and replica with --allow-replica. Each case pins exactly which
 // streams land in the store, which is the contract the rest of dryrun
-// (stats apply, MCP snapshot pickup) depends on.
+// (capture cadence, MCP snapshot pickup) depends on.
 //
 // This table also doubles as coverage for the newer query-stats capture path:
 // captureQueryStatsBestEffort is invoked on both non-refused branches (primary,
@@ -384,7 +384,7 @@ func TestCaptureQueryStatsBestEffort(t *testing.T) {
 
 // Confirms that when the standby has a previously-captured schema in the
 // store, the activity row is bound to that schema's content_hash rather
-// than the empty string; the stats apply path joins on schema_ref_hash so
+// than the empty string; the stats streams join on schema_ref_hash so
 // an empty ref would orphan the row.
 func TestRunInitCapture_ReplicaBindsToStoredSchemaRef(t *testing.T) {
 	cap := &stubCapturer{Standby: true}
