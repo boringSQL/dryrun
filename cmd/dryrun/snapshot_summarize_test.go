@@ -314,25 +314,25 @@ func TestNeedsSummary(t *testing.T) {
 	current := func() *snapshot.StreamSummary {
 		return &snapshot.StreamSummary{TakenAt: t1, SourceAt: t1, Version: snapshot.SummaryVersion}
 	}
-	if needsSummary(row, current(), false) {
+	if needsSummary(row, current(), "", false) {
 		t.Error("a summary of the same row and payload is not current")
 	}
 	refreshed := row
 	refreshed.PayloadTimestamp = t1.Add(time.Hour)
-	if !needsSummary(refreshed, current(), false) {
+	if !needsSummary(refreshed, current(), "", false) {
 		t.Error("a refreshed payload must be recomputed")
 	}
 	moved, stale, future := current(), current(), current()
 	moved.TakenAt = t1.Add(-time.Hour)
 	stale.SourceAt = t1.Add(-time.Hour)
 	future.Version = snapshot.SummaryVersion + 1
-	if !needsSummary(row, moved, false) {
+	if !needsSummary(row, moved, "", false) {
 		t.Error("a summary of a moved canonical row is not current")
 	}
-	if !needsSummary(row, stale, false) {
+	if !needsSummary(row, stale, "", false) {
 		t.Error("a summary of an older payload is not current")
 	}
-	if needsSummary(row, future, true) {
+	if needsSummary(row, future, "", true) {
 		t.Error("a newer version must be left alone")
 	}
 }

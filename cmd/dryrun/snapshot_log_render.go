@@ -250,7 +250,7 @@ func lastSummary(sums []*snapshot.StreamSummary, node, kind string) *snapshot.St
 }
 
 func summarySegment(ss *snapshot.StreamSummary) string {
-	// an older body is not interpreted; --refresh replaces it
+	// an older body is not interpreted; a plain summarize replaces it
 	if ss.Version != snapshot.SummaryVersion {
 		return fmt.Sprintf("~ summary v%d", ss.Version)
 	}

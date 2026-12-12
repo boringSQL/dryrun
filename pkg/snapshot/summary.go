@@ -14,6 +14,7 @@ type (
 		SourceAt    time.Time `json:"source_at"`
 		Version     int       `json:"summary_version"`
 		ComputedAt  time.Time `json:"computed_at"`
+		PrevHash    string    `json:"prev_hash,omitempty"` // chain predecessor when computed; empty for activity
 
 		Schema   *SchemaSummary   `json:"schema,omitempty"`
 		Planner  *PlannerSummary  `json:"planner,omitempty"`
