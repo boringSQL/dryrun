@@ -15,8 +15,8 @@ func TestMergeMCPJSON_NewFile(t *testing.T) {
 	path := filepath.Join(dir, ".mcp.json")
 
 	changed, err := mergeMCPJSON(path, "mcpServers", map[string]any{mcpServerName: mcpServerEntry()})
-	if err != nil || !changed {
-		t.Fatalf("mergeMCPJSON: changed=%v err=%v", changed, err)
+	if err != nil || changed != statusWritten {
+		t.Fatalf("mergeMCPJSON: status=%v err=%v", changed, err)
 	}
 
 	var root map[string]any
@@ -92,7 +92,7 @@ func TestMergeMCPJSON_RefusesInvalidJSON(t *testing.T) {
 	}
 }
 
-// Re-running on an already-configured file must be a no-op (changed=false) and
+// Re-running on an already-configured file must be a no-op (statusUnchanged) and
 // leave the bytes byte-for-byte identical — no diff churn in a committed config.
 func TestMergeMCPJSON_NoOpOnUnchanged(t *testing.T) {
 	dir := t.TempDir()
@@ -103,11 +103,11 @@ func TestMergeMCPJSON_NoOpOnUnchanged(t *testing.T) {
 	}
 	first, _ := os.ReadFile(path)
 
-	changed, err := mergeMCPJSON(path, "mcpServers", map[string]any{mcpServerName: mcpServerEntry()})
+	st, err := mergeMCPJSON(path, "mcpServers", map[string]any{mcpServerName: mcpServerEntry()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed {
+	if st != statusUnchanged {
 		t.Errorf("second run reported a change on identical content")
 	}
 	second, _ := os.ReadFile(path)
@@ -243,6 +243,45 @@ func TestConfigureAgents_ExplicitListWrites(t *testing.T) {
 	}
 	if !pathExists(filepath.Join(dir, "AGENTS.md")) {
 		t.Errorf("AGENTS.md directive not written")
+	}
+}
+
+// Explicit --agents=opencode writes opencode.jsonc even with no prior repo markers.
+func TestConfigureAgents_OpenCodeExplicitWritesWithoutMarkers(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := configureAgents(dir, true, "opencode"); err != nil {
+		t.Fatalf("configureAgents: %v", err)
+	}
+	if !pathExists(filepath.Join(dir, "opencode.jsonc")) {
+		t.Errorf("opencode.jsonc not written")
+	}
+	if !pathExists(filepath.Join(dir, "AGENTS.md")) {
+		t.Errorf("AGENTS.md directive not written")
+	}
+}
+
+// --agents=all only configures opencode when repo-local OpenCode markers exist.
+func TestConfigureAgents_AllRespectsOpenCodeRepoMarkers(t *testing.T) {
+	dir := t.TempDir()
+	mustMkdir(t, filepath.Join(dir, ".cursor"))
+
+	if err := configureAgents(dir, true, "all"); err != nil {
+		t.Fatalf("configureAgents: %v", err)
+	}
+	if pathExists(filepath.Join(dir, "opencode.jsonc")) {
+		t.Errorf("opencode.jsonc written in a repo without OpenCode markers")
+	}
+
+	mustMkdir(t, filepath.Join(dir, ".opencode"))
+	if err := configureAgents(dir, true, "all"); err != nil {
+		t.Fatalf("configureAgents with .opencode: %v", err)
+	}
+	if !pathExists(filepath.Join(dir, ".opencode", "opencode.jsonc")) {
+		t.Errorf("config not written inside the .opencode marker dir")
+	}
+	if pathExists(filepath.Join(dir, "opencode.jsonc")) {
+		t.Errorf("root opencode.jsonc written despite a .opencode marker dir")
 	}
 }
 

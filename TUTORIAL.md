@@ -273,6 +273,25 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 }
 ```
 
+### OpenCode
+
+Run `dryrun setup --agents=opencode` to write `opencode.jsonc` and update `AGENTS.md`, then verify with `opencode mcp list`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "dryrun": {
+        "type": "local",
+        "command": ["npx", "-y", "@boringsql/dryrun", "mcp-serve"],
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
 ### SSE mode (remote / Docker)
 
 ```sh

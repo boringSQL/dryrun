@@ -13,7 +13,7 @@ func setupCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Wire this repo's AI agents (Claude Code, Cursor, …) to the dryrun MCP server",
+		Short: "Wire this repo's AI agents (Claude Code, Cursor, OpenCode, …) to the dryrun MCP server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, err := os.Getwd()
@@ -24,8 +24,17 @@ func setupCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&agentsFlag, "agents", "",
-		"agents to configure: comma list (claude,cursor,codex,zed), 'all', or '' to skip; omit the flag for interactive detection")
+		fmt.Sprintf("agents to configure: comma list (%s), 'all', or '' to skip; omit the flag for interactive detection",
+			knownAgentNames(agentRegistry())))
 	return cmd
+}
+
+func knownAgentNames(reg []agentDef) string {
+	names := make([]string, len(reg))
+	for i, a := range reg {
+		names[i] = a.name
+	}
+	return strings.Join(names, ", ")
 }
 
 func configureAgents(cwd string, flagChanged bool, raw string) error {
@@ -49,7 +58,7 @@ func configureAgents(cwd string, flagChanged bool, raw string) error {
 				agentLabels(detected))
 			return nil
 		}
-		selected = promptSelect(detected)
+		selected = promptSelect(cwd, detected)
 	case raw == "all" || raw == "auto":
 		selected = detectAgents(reg, cwd, home)
 		if len(selected) == 0 {
@@ -59,8 +68,9 @@ func configureAgents(cwd string, flagChanged bool, raw string) error {
 	default:
 		var unknown []string
 		selected, unknown = resolveNamed(reg, raw)
+		known := knownAgentNames(reg)
 		for _, u := range unknown {
-			fmt.Fprintf(os.Stderr, "Unknown agent %q (known: claude, cursor, codex, zed)\n", u)
+			fmt.Fprintf(os.Stderr, "Unknown agent %q (known: %s)\n", u, known)
 		}
 	}
 

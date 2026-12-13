@@ -137,7 +137,7 @@ Then ask, from that directory: "what tables do I have, and what's wrong with the
 
 ## MCP server
 
-One command wires the server into your AI agent. `setup` detects Claude Code, Cursor, Codex, and Zed, writes the agent's MCP config, and adds a directive to `AGENTS.md`/`CLAUDE.md` so the agent checks the schema before writing SQL:
+One command wires the server into your AI agent. `setup` detects Claude Code, Cursor, OpenCode, Codex, and Zed, writes the agent's MCP config, and adds a directive to `AGENTS.md`/`CLAUDE.md` so the agent checks the schema before writing SQL:
 
 ```sh
 dryrun setup
