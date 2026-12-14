@@ -228,7 +228,7 @@ func TestToolsRegistration_OfflineToolSurface(t *testing.T) {
 	}
 	// online-only tools must NOT be registered offline, and analyze_plan is
 	// gone entirely -- advise reads a supplied plan now
-	for _, online := range []string{"check_drift", "explain_query", "analyze_plan"} {
+	for _, online := range []string{"check_drift", "explain_query", "columnar_report", "analyze_plan"} {
 		if got[online] {
 			t.Errorf("online-only tool %q should not be registered offline", online)
 		}
@@ -365,7 +365,7 @@ func TestRemovedToolsNotRegisteredLive(t *testing.T) {
 	}
 	for _, tool := range list.Tools {
 		switch tool.Name {
-		case "explain_query", "check_drift":
+		case "explain_query", "check_drift", "columnar_report":
 			t.Errorf("%s is still registered on the live surface", tool.Name)
 		}
 	}

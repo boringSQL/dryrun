@@ -328,13 +328,6 @@ func (c captureStamps) suffix() string {
 	return " | captured: " + strings.Join(parts, ", ")
 }
 
-func (s *Server) requirePool() (*pgxpool.Pool, error) {
-	if s.pool == nil {
-		return nil, fmt.Errorf("this tool requires a live database connection (--db)")
-	}
-	return s.pool, nil
-}
-
 func (s *Server) Instructions() string {
 	hasHistory := s.hasHistory()
 	metaNote := selectionNote(hasHistory) + "Each tool response includes _meta.hint (prose) and may include _meta.next: an array of {tool, args} entries that are pre-validated follow-up calls — copy the args verbatim instead of inferring them from the hint. _meta.schema_captured_at, _meta.planner_captured_at and _meta.activity_captured_at say when each part of the snapshot was taken -- DDL, planner stats and per-node counters are captured by separate commands, so they age at different rates. They describe the snapshot, not a live read. Activity is the oldest node, named in _meta.activity_oldest_node. _meta.stats_pending_reschema: true marks a re-schema window: the newest schema hash has no stats capture yet, so the planner/activity timestamps shown are the prior schema's. A snapshot taken while this server runs (`dryrun snapshot capture`, `snapshot pull`) is picked up on the next tool call; nothing needs reloading." + historyMetaNote(hasHistory)

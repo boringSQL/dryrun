@@ -1,14 +1,12 @@
 package mcp
 
 import (
-	"log/slog"
-
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
 // mcp-go's NewTool defaults every tool to readOnly=false, destructive=true,
-// openWorld=true -- the opposite of what all but two of ours do. Each tool must
+// openWorld=true -- the opposite of what all but one of ours do. Each tool must
 // state its own.
 var (
 	// answers from the loaded snapshot, never the database; _meta may add a freshness note from the local history
@@ -25,13 +23,6 @@ var (
 		IdempotentHint:  mcp.ToBoolPtr(false),
 		OpenWorldHint:   mcp.ToBoolPtr(false),
 	})
-	// reads a live database
-	annLiveRead = mcp.WithToolAnnotation(mcp.ToolAnnotation{
-		ReadOnlyHint:    mcp.ToBoolPtr(true),
-		DestructiveHint: mcp.ToBoolPtr(false),
-		IdempotentHint:  mcp.ToBoolPtr(false),
-		OpenWorldHint:   mcp.ToBoolPtr(true),
-	})
 	// analyze=true runs the caller's SQL verbatim, which may be DML
 	annLiveExec = mcp.WithToolAnnotation(mcp.ToolAnnotation{
 		ReadOnlyHint:    mcp.ToBoolPtr(false),
@@ -41,21 +32,16 @@ var (
 	})
 )
 
-// Register wires the full set: schema-only subset, history tools (snapshot_diff,
-// list_top_queries), and live-only tools when a pool is set.
+// Register wires the full set: schema-only subset and history tools (snapshot_diff,
+// list_top_queries).
 func (s *Server) Register(srv *mcpserver.MCPServer) {
 	s.registerSchemaTools(srv)
 	s.registerHistoryTools(srv)
-	if s.pool != nil {
-		s.registerLiveTools(srv)
-	} else {
-		slog.Info("offline mode: columnar_report not available")
-	}
 }
 
 // RegisterOffline wires only the schema-only subset (no history.db, no pool):
-// the surface a hosted endpoint serves per request. Omits snapshot_diff,
-// list_top_queries, and the live tools.
+// the surface a hosted endpoint serves per request. Omits snapshot_diff and
+// list_top_queries.
 func (s *Server) RegisterOffline(srv *mcpserver.MCPServer) {
 	s.registerSchemaTools(srv)
 }
@@ -259,17 +245,5 @@ func (s *Server) registerHistoryTools(srv *mcpserver.MCPServer) {
 			annHistory,
 		),
 		s.handleListTopQueries,
-	)
-}
-
-// registerLiveTools registers the tools that need a live db connection.
-func (s *Server) registerLiveTools(srv *mcpserver.MCPServer) {
-	slog.Debug("registering online-only tools", "tools", "columnar_report")
-	srv.AddTool(
-		mcp.NewTool("columnar_report",
-			mcp.WithDescription("AlloyDB only, when a scan should be served by the columnar engine and is not: resident columns, empty column store, stale blocks, with findings. Needs a live AlloyDB connection: it errors on stock PostgreSQL and is absent in offline mode. Read-only; it populates and configures nothing."),
-			annLiveRead,
-		),
-		s.handleColumnarReport,
 	)
 }
