@@ -38,46 +38,6 @@ func (s *Server) handleValidateQuery(_ context.Context, req mcp.CallToolRequest)
 	return s.metaJSONResult(result, "", hint, next), nil
 }
 
-func (s *Server) handleExplainQuery(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	pool, err := s.requirePool()
-	if err != nil {
-		return errResult(err.Error()), nil
-	}
-	snap, _ := s.getSchema()
-
-	result, err := query.ExplainQuery(ctx, pool, getArg(req, "sql"), getBoolArg(req, "analyze"), snap)
-	if err != nil {
-		return errResult(fmt.Sprintf("EXPLAIN failed: %v", err)), nil
-	}
-
-	if getBoolArg(req, "pgmustard") {
-		addPgmWarn := func(msg string) {
-			result.Warnings = append(result.Warnings, query.PlanWarning{
-				Severity: "warning", Message: msg, NodeType: "pgmustard",
-			})
-		}
-		switch {
-		case !getBoolArg(req, "analyze"):
-			addPgmWarn("pgMustard requires EXPLAIN ANALYZE output with timings; re-run with analyze: true")
-		case !s.pgmustardClient.HasKey():
-			addPgmWarn("pgMustard API key not configured; set pgmustard_api_key in dryrun.toml [services] or PGMUSTARD_API_KEY env var")
-		default:
-			tips, err := s.pgmustardClient.AnalyzePlan(result.RawPlanJSON)
-			if err != nil {
-				addPgmWarn(fmt.Sprintf("pgMustard analysis failed: %v", err))
-			} else {
-				result.PgMustardTips = tips.Tips
-			}
-		}
-	}
-
-	hint := ""
-	if len(result.Warnings) > 0 {
-		hint = "Warnings detected. Use advise for index suggestions and actionable recommendations."
-	}
-	return s.metaJSONResult(result, "", hint, nil), nil
-}
-
 func (s *Server) handleCheckMigration(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	annotated, err := s.getAnnotated()
 	if err != nil {

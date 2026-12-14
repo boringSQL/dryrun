@@ -19,7 +19,6 @@ type (
 		Default      *DefaultConfig           `toml:"default"`
 		Profiles     map[string]ProfileConfig `toml:"profiles"`
 		Conventions  *ConventionsConfig       `toml:"conventions"`
-		Services     *ServicesConfig          `toml:"services"`
 		RequireMasks *bool                    `toml:"require_masks"`
 		Remotes      []RemoteConfig           `toml:"remote"`
 		History      *HistoryConfig           `toml:"history"`
@@ -81,10 +80,6 @@ type (
 
 	ProjectMeta struct {
 		ID *string `toml:"id"`
-	}
-
-	ServicesConfig struct {
-		PgMustardAPIKey *string `toml:"pgmustard_api_key"`
 	}
 
 	DefaultConfig struct {

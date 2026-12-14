@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/boringsql/dryrun/internal/pgmustard"
 	"github.com/boringsql/dryrun/internal/schema"
 )
 
@@ -20,8 +19,6 @@ type (
 		Execution     *ExecutionStats `json:"execution,omitempty"`
 		GucsReplayed  []string        `json:"gucs_replayed,omitempty"`
 		GucsSkipped   []SkippedGuc    `json:"gucs_skipped,omitempty"`
-		PgMustardTips []pgmustard.Tip `json:"pgmustard_tips,omitempty"`
-		RawPlanJSON   json.RawMessage `json:"-"`
 	}
 
 	PlanWarning struct {
@@ -125,6 +122,5 @@ func ExplainQuery(ctx context.Context, pool *pgxpool.Pool, sql string, analyze b
 		Execution:     execution,
 		GucsReplayed:  replayed,
 		GucsSkipped:   skipped,
-		RawPlanJSON:   planArray[0],
 	}, nil
 }

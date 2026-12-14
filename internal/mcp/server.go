@@ -14,7 +14,6 @@ import (
 	"github.com/boringsql/dryrun/internal/buildinfo"
 	"github.com/boringsql/dryrun/internal/dryrun"
 	"github.com/boringsql/dryrun/internal/history"
-	"github.com/boringsql/dryrun/internal/pgmustard"
 	"github.com/boringsql/dryrun/internal/schema"
 	"github.com/boringsql/dryrun/pkg/lint"
 )
@@ -25,27 +24,25 @@ type (
 		dbURL     string
 		annotated *schema.AnnotatedSchema
 		// stats bound to a schema hash older than the served one
-		pendingStamps   captureStamps
-		mu              sync.RWMutex
-		history         *history.Store
-		historyPath     string
-		snapshotKey     history.SnapshotKey
-		lintConfig      lint.Config
-		pgmustardClient *pgmustard.Client
-		uninitialized   bool
-		freshness       freshness
-		inventory       historyInventory
+		pendingStamps captureStamps
+		mu            sync.RWMutex
+		history       *history.Store
+		historyPath   string
+		snapshotKey   history.SnapshotKey
+		lintConfig    lint.Config
+		uninitialized bool
+		freshness     freshness
+		inventory     historyInventory
 	}
 )
 
-func NewServer(pool *pgxpool.Pool, dbURL string, snap *schema.SchemaSnapshot, hist *history.Store, lintCfg lint.Config, pgMustardAPIKey string) *Server {
+func NewServer(pool *pgxpool.Pool, dbURL string, snap *schema.SchemaSnapshot, hist *history.Store, lintCfg lint.Config) *Server {
 	return &Server{
-		pool:            pool,
-		dbURL:           dbURL,
-		annotated:       &schema.AnnotatedSchema{Schema: snap},
-		history:         hist,
-		lintConfig:      lintCfg,
-		pgmustardClient: pgmustard.NewClient(pgMustardAPIKey),
+		pool:       pool,
+		dbURL:      dbURL,
+		annotated:  &schema.AnnotatedSchema{Schema: snap},
+		history:    hist,
+		lintConfig: lintCfg,
 	}
 }
 
@@ -62,9 +59,8 @@ func NewOfflineServerAnnotated(a *schema.AnnotatedSchema, lintCfg lint.Config) *
 		a = &schema.AnnotatedSchema{}
 	}
 	return &Server{
-		annotated:       a,
-		lintConfig:      lintCfg,
-		pgmustardClient: pgmustard.NewClient(""),
+		annotated:  a,
+		lintConfig: lintCfg,
 	}
 }
 

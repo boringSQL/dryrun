@@ -7,7 +7,6 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 
-	"github.com/boringsql/dryrun/internal/pgmustard"
 	"github.com/boringsql/dryrun/internal/schema"
 	"github.com/boringsql/dryrun/pkg/bloat"
 	"github.com/boringsql/dryrun/pkg/lint"
@@ -47,9 +46,8 @@ func bloatedServer() *Server {
 	bloat.Annotate(planner, snap)
 
 	return &Server{
-		annotated:       &schema.AnnotatedSchema{Schema: snap, Planner: planner},
-		lintConfig:      lint.DefaultConfig(),
-		pgmustardClient: pgmustard.NewClient(""),
+		annotated:  &schema.AnnotatedSchema{Schema: snap, Planner: planner},
+		lintConfig: lint.DefaultConfig(),
 	}
 }
 

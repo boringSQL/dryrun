@@ -39,7 +39,7 @@ func TestHistoryNoteEmptyWhenStoreOK(t *testing.T) {
 	}
 	t.Cleanup(func() { okStore.Close() })
 
-	srv := NewServer(nil, "", minimalSnapshot(), okStore, lint.DefaultConfig(), "")
+	srv := NewServer(nil, "", minimalSnapshot(), okStore, lint.DefaultConfig())
 	if note := srv.historyNote(); note != nil {
 		t.Errorf("a healthy store must yield no note, got %q", *note)
 	}

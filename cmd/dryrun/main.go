@@ -724,11 +724,6 @@ func mcpServeCmd() *cobra.Command {
 			}
 			lintCfg := loadLintConfig()
 
-			var pgMustardAPIKey string
-			if _, cfg, err := loadProjectConfig(); err == nil && cfg.Services != nil && cfg.Services.PgMustardAPIKey != nil {
-				pgMustardAPIKey = *cfg.Services.PgMustardAPIKey
-			}
-
 			key := resolveSnapshotKey()
 
 			var server *drmcp.Server
@@ -754,7 +749,7 @@ func mcpServeCmd() *cobra.Command {
 					fmt.Fprintf(os.Stderr, "dryrun: history database unavailable (%v) — running without history\n", err)
 				}
 
-				server = drmcp.NewServer(conn.Pool(), flagDB, snap, hist, lintCfg, pgMustardAPIKey)
+				server = drmcp.NewServer(conn.Pool(), flagDB, snap, hist, lintCfg)
 				server.SetSnapshotKey(key)
 			default:
 				server = drmcp.NewOfflineServer(&schema.SchemaSnapshot{}, lintCfg)

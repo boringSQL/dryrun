@@ -49,7 +49,7 @@ func (s *Server) Register(srv *mcpserver.MCPServer) {
 	if s.pool != nil {
 		s.registerLiveTools(srv)
 	} else {
-		slog.Info("offline mode: explain_query, check_drift, columnar_report not available")
+		slog.Info("offline mode: check_drift, columnar_report not available")
 	}
 }
 
@@ -141,7 +141,7 @@ func (s *Server) registerSchemaTools(srv *mcpserver.MCPServer) {
 	)
 	srv.AddTool(
 		mcp.NewTool("validate_query",
-			mcp.WithDescription("Before proposing or running any SQL: checks it against the snapshot and reports unknown tables, unknown columns on qualified references (t.col), and anti-patterns. When every unknown name has exactly one candidate it also returns corrected_sql -- the same query with those names replaced, re-validated -- so a misspelling comes back as a patch rather than prose. Needs no database connection and never executes the query. Names and shape only: not cost, not plan, not whether any rows match (advise, explain_query)."),
+			mcp.WithDescription("Before proposing or running any SQL: checks it against the snapshot and reports unknown tables, unknown columns on qualified references (t.col), and anti-patterns. When every unknown name has exactly one candidate it also returns corrected_sql -- the same query with those names replaced, re-validated -- so a misspelling comes back as a patch rather than prose. Needs no database connection and never executes the query. Names and shape only: not cost, not plan, not whether any rows match (advise)."),
 			mcp.WithString("sql", mcp.Required(), mcp.Description("SQL query.")),
 			annSnapshot,
 		),
@@ -264,17 +264,7 @@ func (s *Server) registerHistoryTools(srv *mcpserver.MCPServer) {
 
 // registerLiveTools registers the tools that need a live db connection.
 func (s *Server) registerLiveTools(srv *mcpserver.MCPServer) {
-	slog.Debug("registering online-only tools", "tools", "explain_query,check_drift,columnar_report")
-	srv.AddTool(
-		mcp.NewTool("explain_query",
-			mcp.WithDescription("When you need the real plan for one query: runs EXPLAIN against the connected database. analyze=true runs EXPLAIN ANALYZE, which EXECUTES the query inside a transaction that is always rolled back -- writes do not persist, but their work and any triggers still run. Planner GUCs are replayed via SET LOCAL for plan parity where the snapshot captured them, so the query runs under them (e.g. prod work_mem); older snapshots carry none and get the server's own settings. Requires a connection, so it is absent in offline mode. It never injects or writes catalog statistics. It returns the plan; pass it to advise as plan_json to have it interpreted."),
-			mcp.WithString("sql", mcp.Required(), mcp.Description("SQL query.")),
-			mcp.WithBoolean("analyze", mcp.Description("Run EXPLAIN ANALYZE (executes the query).")),
-			mcp.WithBoolean("pgmustard", mcp.Description("Submit plan to pgMustard for extra tips.")),
-			annLiveExec,
-		),
-		s.handleExplainQuery,
-	)
+	slog.Debug("registering online-only tools", "tools", "check_drift,columnar_report")
 	srv.AddTool(
 		mcp.NewTool("check_drift",
 			mcp.WithDescription("When a migration may have run since the snapshot, or before acting on an offline answer that is expensive to get wrong: compares the live database against the newest snapshot in the local history and reports ahead, behind, or diverged with the objects that differ, naming the baseline it used. Requires a connection, so it is absent in offline mode. Read-only: it refreshes nothing (`dryrun snapshot capture` does) and changes nothing."),
