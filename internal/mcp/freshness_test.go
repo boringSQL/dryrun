@@ -458,7 +458,7 @@ func TestMetaReschemaWindowRefreshesPendingStamps(t *testing.T) {
 }
 
 // ... but only when history's latest IS the served bundle: a schema history
-// does not hold (a --db introspection ahead of the last capture) must not
+// does not hold (a locally loaded snapshot ahead of the last capture) must not
 // borrow stamps bound to another hash.
 func TestMetaReschemaRefreshRequiresTheServedHash(t *testing.T) {
 	t0 := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
@@ -501,7 +501,7 @@ func TestAdoptToleratesOddTimestamps(t *testing.T) {
 	}
 }
 
-// With --db the served schema is stamped now; fresher stats are no reason to serve older DDL.
+// A locally loaded schema may be stamped now; fresher stats are no reason to serve older DDL.
 func TestAdoptNeverGoesBackwards(t *testing.T) {
 	stored := time.Now().Add(-48 * time.Hour).UTC().Truncate(time.Second)
 	hist := historyStore(t)
@@ -586,7 +586,7 @@ func TestAdoptUnderConcurrentReaders(t *testing.T) {
 	wg.Wait()
 }
 
-// The snapshot key and the --db url resolve independently, so history can hold another database.
+// History can hold another database than the one the snapshot key names.
 func TestAdoptRefusesAnotherDatabase(t *testing.T) {
 	older := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
 	hist := historyStore(t)

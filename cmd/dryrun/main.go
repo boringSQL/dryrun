@@ -499,7 +499,7 @@ func connectDBProdFor(override string) (context.Context, *schema.DryRun, error) 
 		conn.Close()
 		return nil, nil, err
 	}
-	// Once per connect, so capture/take/mcp-serve warn too, not just probe.
+	// Once per connect, so capture/take warn too, not just probe.
 	if w := conn.FloorWarningFor(ctx); w != "" {
 		slog.Warn(w)
 	}
@@ -719,6 +719,9 @@ func mcpServeCmd() *cobra.Command {
 		Aliases: []string{"mcp"},
 		Short:   "Start MCP server",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Root().PersistentFlags().Changed("db") {
+				return fmt.Errorf("mcp-serve is offline-only; --db is not supported. Capture a snapshot with 'dryrun init' or 'dryrun snapshot capture'")
+			}
 			if err := applyCalendar(); err != nil {
 				return err
 			}
@@ -726,50 +729,23 @@ func mcpServeCmd() *cobra.Command {
 
 			key := resolveSnapshotKey()
 
-			var server *drmcp.Server
-			switch {
-			case flagDB != "":
-				ctx := context.Background()
-				conn, err := schema.Connect(ctx, flagDB)
-				if err != nil {
-					return err
-				}
-				defer conn.Close()
+			server := drmcp.NewOfflineServer(&schema.SchemaSnapshot{}, lintCfg)
+			server.SetSnapshotKey(key)
 
-				snap, err := conn.Introspect(ctx)
-				if err != nil {
-					return err
-				}
-
-				var hist *history.Store
-				if h, err := openHistoryStore(""); err == nil {
-					hist = h
-					defer hist.Close()
-				} else {
-					fmt.Fprintf(os.Stderr, "dryrun: history database unavailable (%v) — running without history\n", err)
-				}
-
-				server = drmcp.NewServer(conn.Pool(), flagDB, snap, hist, lintCfg)
-				server.SetSnapshotKey(key)
-			default:
-				server = drmcp.NewOfflineServer(&schema.SchemaSnapshot{}, lintCfg)
-				server.SetSnapshotKey(key)
-
-				hist, err := openExistingHistoryStore()
-				if err != nil {
-					if errors.Is(err, os.ErrNotExist) {
-						// the freshness tick adopts it if a pull creates it later
-						if path, perr := history.DefaultHistoryPath(); perr == nil {
-							server.SetHistoryPath(path)
-						}
-						fmt.Fprintln(os.Stderr, "dryrun: no history database — starting in uninitialized mode")
-					} else {
-						fmt.Fprintf(os.Stderr, "dryrun: history database unusable (%v) — starting in uninitialized mode\n", err)
+			hist, err := openExistingHistoryStore()
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					// the freshness tick adopts it if a pull creates it later
+					if path, perr := history.DefaultHistoryPath(); perr == nil {
+						server.SetHistoryPath(path)
 					}
-					fmt.Fprintln(os.Stderr, "dryrun: run 'dryrun init' or 'dryrun snapshot capture'; the snapshot is picked up on the next tool call")
-					server.SetUninitialized()
-					break
+					fmt.Fprintln(os.Stderr, "dryrun: no history database — starting in uninitialized mode")
+				} else {
+					fmt.Fprintf(os.Stderr, "dryrun: history database unusable (%v) — starting in uninitialized mode\n", err)
 				}
+				fmt.Fprintln(os.Stderr, "dryrun: run 'dryrun init' or 'dryrun snapshot capture'; the snapshot is picked up on the next tool call")
+				server.SetUninitialized()
+			} else {
 				defer hist.Close()
 				server.SetHistory(hist)
 

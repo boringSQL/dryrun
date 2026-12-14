@@ -108,7 +108,7 @@ func (s *Server) adoptNewerSnapshot(ctx context.Context) {
 			}
 			return
 		}
-		// key and --db url resolve independently; history can hold another database entirely
+		// history can hold another database than the snapshot key names
 		if served.Schema.Database != "" && a.Schema.Database != "" && a.Schema.Database != served.Schema.Database {
 			return
 		}
@@ -172,7 +172,7 @@ func bundleAdvanced(cand, served *schema.AnnotatedSchema) bool {
 			return true
 		}
 	} else {
-		// with --db the served schema is stamped now; stats alone must not revert to older DDL
+		// a locally loaded schema may be stamped now; stats alone must not revert to older DDL
 		if cand.Schema.Timestamp.Before(served.Schema.Timestamp) {
 			return false
 		}

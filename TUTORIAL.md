@@ -80,7 +80,7 @@ No DB credentials needed. Available tools: `find_objects`, `describe_table`, `va
 
 ## Part B: Online workflow (live database)
 
-For full capabilities including EXPLAIN and schema refresh.
+For capturing and refreshing the snapshot from a live database, and checking drift.
 
 ### 1. Probe the connection
 
@@ -140,14 +140,6 @@ db_url = "${PROD_DATABASE_URL}"
 dryrun profile list
 dryrun --profile staging lint
 ```
-
-### 5. MCP server (live)
-
-```sh
-claude mcp add dryrun -- env DATABASE_URL=postgres://user:pass@host:5432/db dryrun mcp-serve
-```
-
-All tools available including EXPLAIN ANALYZE (runs in rolled-back transactions, safe on read replicas).
 
 ---
 
@@ -248,9 +240,6 @@ The capture lines name the nodes that were captured; the MCP `describe_table` no
 # offline (reads .dryrun/history.db in the current project)
 claude mcp add dryrun -- dryrun mcp-serve
 
-# live database
-claude mcp add dryrun -- env DATABASE_URL=postgres://user:pass@host:5432/db dryrun mcp-serve
-
 # project-scope (creates .mcp.json, shared with the team via version control)
 claude mcp add --scope project dryrun -- dryrun mcp-serve
 ```
@@ -290,13 +279,7 @@ Run `dryrun setup --agents=opencode` to write `opencode.jsonc` and update `AGENT
 }
 ```
 
-### SSE mode (remote / Docker)
-
-```sh
-DATABASE_URL="$DB" dryrun mcp-serve --transport sse --port 3000
-```
-
-Connect your MCP client to `http://host:3000/sse`.
+`mcp-serve` speaks stdio only.
 
 ---
 
@@ -311,10 +294,10 @@ Connect your MCP client to `http://host:3000/sse`.
 | `lint_schema` | No | Convention checks: naming, types, constraints, timestamps |
 | `snapshot_diff` | No\* | Compare two snapshots: schema, planner, activity, query drift |
 | `detect` | No | Health checks: stale stats, unused indexes, seq-scan anomalies, bloat, vacuum health |
-| `advise` | Hybrid | Query review: validation + index suggestions offline, plus plan review with a DB |
+| `advise` | No | Query review: validation + index suggestions, plus plan-shape advice from a supplied `plan_json` |
 | `list_top_queries` | No | Captured pg_stat_statements shapes, ranked, per node |
 
-\* `snapshot_diff` needs snapshot history; without a live DB it compares saved snapshots only.
+\* `snapshot_diff` needs snapshot history; without it, it compares saved snapshots only.
 
 ---
 
@@ -327,11 +310,9 @@ Connect your MCP client to `http://host:3000/sse`.
 GRANT pg_monitor TO your_readonly_user;
 ```
 
-**EXPLAIN ANALYZE times out** - The query actually runs (rolled back). Use `analyze=false` (default) for cost estimates only.
-
 **Schema is stale** - Re-run `dryrun snapshot capture` (or `snapshot pull`). The server picks the new snapshot up on the next tool call.
 
-**MCP connection issues** - Server logs to stderr, MCP protocol to stdout. For SSE mode, test with `curl http://host:port/sse`.
+**MCP connection issues** - Server logs to stderr, MCP protocol to stdout.
 
 **"invalid schema JSON"** - The file must be a valid SchemaSnapshot. If you renamed fields or edited by hand, re-dump from the database.
 

@@ -102,7 +102,7 @@ func suppliedPlan(req mcp.CallToolRequest) (plan *query.PlanNode, supplied bool,
 	return plan, true, nil
 }
 
-func (s *Server) handleAdvise(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) handleAdvise(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	annotated, err := s.getAnnotated()
 	if err != nil {
 		return errResult(err.Error()), nil
@@ -111,7 +111,6 @@ func (s *Server) handleAdvise(ctx context.Context, req mcp.CallToolRequest) (*mc
 
 	sql := getArg(req, "sql")
 	includeIdx := getBoolArgDefault(req, "include_index_suggestions", true)
-	analyze := getBoolArg(req, "analyze")
 	plan, supplied, err := suppliedPlan(req)
 	if err != nil {
 		return errResult(fmt.Sprintf("plan_json parse error: %v", err)), nil
@@ -122,22 +121,6 @@ func (s *Server) handleAdvise(ctx context.Context, req mcp.CallToolRequest) (*mc
 	// costs the validation half, not the plan review the caller asked for
 	if vErr != nil && !supplied {
 		return errResult(fmt.Sprintf("SQL parse error: %v", vErr)), nil
-	}
-	// analyze would re-run EXPLAIN ANALYZE and replace the plan the caller passed
-	if supplied && analyze && s.pool != nil {
-		return errResult("analyze runs EXPLAIN ANALYZE, which would replace the plan_json you passed; drop one of them"), nil
-	}
-
-	var explainErr string
-	if !supplied && s.pool != nil {
-		result, err := query.ExplainQuery(ctx, s.pool, sql, analyze, snap)
-		if err != nil {
-			explainErr = err.Error()
-		} else {
-			// warnings and advice come from planInsightsFor, so an EXPLAINed plan
-			// and a pasted one are read by the same code
-			plan = &result.Plan
-		}
 	}
 	insights := planInsightsFor(annotated, sql, plan, includeIdx)
 
@@ -161,9 +144,6 @@ func (s *Server) handleAdvise(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if len(insights.indexes) > 0 {
 		wrapper["index_suggestions"] = insights.indexes
 	}
-	if explainErr != "" {
-		wrapper["explain_error"] = explainErr
-	}
 	if vErr == nil && validation.CorrectedSQL != "" {
 		wrapper["corrected_sql"] = validation.CorrectedSQL
 		wrapper["fixes"] = validation.Fixes
@@ -180,18 +160,9 @@ func (s *Server) handleAdvise(ctx context.Context, req mcp.CallToolRequest) (*mc
 	case len(insights.warnings) > 0:
 		hint = "Plan warnings detected. Inspect plan_warnings for the problem nodes."
 	}
-	// not a case: the advice arm above also wins offline and would bury this
+	// not a case: the advice arm above would bury this
 	if plan == nil {
-		if explainErr != "" {
-			hint = joinHints("EXPLAIN did not run, so this is validation and index suggestions only; see explain_error.", hint)
-		} else if s.pool == nil {
-			hint = joinHints("No plan was read: pass plan_json to interpret one you already have, or connect with --db to let advise run EXPLAIN itself.", hint)
-		}
-	}
-	// prepended rather than another case: a validation error is the bigger
-	// news, and would otherwise swallow the fact that analyze was dropped
-	if analyze && s.pool == nil {
-		hint = joinHints("analyze needs a database connection and was ignored.", hint)
+		hint = joinHints("No plan was read: pass plan_json to interpret one you already have.", hint)
 	}
 	s.injectMeta(wrapper, hint, nil)
 	return jsonResult(wrapper), nil

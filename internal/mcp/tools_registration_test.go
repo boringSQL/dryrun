@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -278,119 +277,36 @@ func TestOfflineToolsAnnotateThemselvesReadOnly(t *testing.T) {
 	}
 }
 
-// One tool definition per mode: the parameter, the description and the
-// annotation all have to agree about whether advise can execute.
-func TestAdviseOffersAnalyzeOnlyWithAConnection(t *testing.T) {
-	adviseTool := func(t *testing.T, srv *Server) mcp.Tool {
-		t.Helper()
-		list, err := serveOffline(t, srv).ListTools(context.Background(), mcp.ListToolsRequest{})
-		if err != nil {
-			t.Fatalf("ListTools: %v", err)
-		}
-		for _, tool := range list.Tools {
-			if tool.Name == "advise" {
-				return tool
-			}
-		}
-		t.Fatal("advise is not registered")
-		return mcp.Tool{}
-	}
-
-	t.Run("offline", func(t *testing.T) {
-		tool := adviseTool(t, NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig()))
-		if _, ok := tool.InputSchema.Properties["analyze"]; ok {
-			t.Error("analyze is declared on a server that cannot execute anything")
-		}
-		if strings.Contains(tool.Description, "EXPLAIN ANALYZE") {
-			t.Errorf("description promises execution: %q", tool.Description)
-		}
-		// "needs no database connection" is on every schema-only description;
-		// what has to survive is the clause naming what a connection adds
-		if !strings.Contains(tool.Description, "plan-shape") {
-			t.Errorf("description does not say what is missing: %q", tool.Description)
-		}
-		if !boolPtrValue(t, tool.Annotations.ReadOnlyHint, "readOnlyHint") {
-			t.Error("readOnlyHint false on a server that cannot execute anything")
-		}
-		if boolPtrValue(t, tool.Annotations.DestructiveHint, "destructiveHint") {
-			t.Error("destructiveHint true on a server that cannot execute anything")
-		}
-	})
-
-	// registration only reads whether the pool is set, so an unusable one is
-	// enough to pin the live branch
-	t.Run("with a connection", func(t *testing.T) {
-		srv := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
-		srv.pool = &pgxpool.Pool{}
-
-		tool := adviseTool(t, srv)
-		if _, ok := tool.InputSchema.Properties["analyze"]; !ok {
-			t.Error("analyze is missing where it can run")
-		}
-		if !strings.Contains(tool.Description, "EXECUTES") {
-			t.Errorf("description hides that analyze executes: %q", tool.Description)
-		}
-		if boolPtrValue(t, tool.Annotations.ReadOnlyHint, "readOnlyHint") {
-			t.Error("readOnlyHint true where analyze=true can execute the caller's SQL")
-		}
-		if !boolPtrValue(t, tool.Annotations.DestructiveHint, "destructiveHint") {
-			t.Error("destructiveHint false where analyze=true can execute the caller's SQL")
-		}
-	})
-
-	// the shared clause: both modes return corrected_sql, and a description
-	// that claims advise never rewrites anything sends the agent elsewhere
-	t.Run("both modes name corrected_sql", func(t *testing.T) {
-		live := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
-		live.pool = &pgxpool.Pool{}
-		for mode, srv := range map[string]*Server{
-			"offline": NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig()),
-			"live":    live,
-		} {
-			if d := adviseTool(t, srv).Description; !strings.Contains(d, "corrected_sql") {
-				t.Errorf("%s: %q", mode, d)
-			}
-		}
-	})
-}
-
-// Removed tools must stay gone even when a live connection is configured.
-func TestRemovedToolsNotRegisteredLive(t *testing.T) {
-	srv := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
-	srv.pool = &pgxpool.Pool{}
-
-	list, err := serveOffline(t, srv).ListTools(context.Background(), mcp.ListToolsRequest{})
+// advise must never advertise execution: MCP is offline-only.
+func TestAdviseToolIsOfflineOnly(t *testing.T) {
+	list, err := serveOffline(t, NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())).ListTools(context.Background(), mcp.ListToolsRequest{})
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	for _, tool := range list.Tools {
-		switch tool.Name {
-		case "explain_query", "check_drift", "columnar_report":
-			t.Errorf("%s is still registered on the live surface", tool.Name)
+	var tool mcp.Tool
+	for _, candidate := range list.Tools {
+		if candidate.Name == "advise" {
+			tool = candidate
 		}
 	}
-}
-
-// Passing analyze without a connection has to be told, not dropped: the
-// caller asked for the one thing this mode cannot do.
-func TestAdviseSaysWhenAnalyzeWasIgnored(t *testing.T) {
-	c := setupOfflineTest(t)
-	out := callTool(t, c, "advise", map[string]any{
-		"sql": "SELECT * FROM users WHERE email = 'x'", "analyze": true,
-	})
-	if !strings.Contains(out, "analyze needs a database connection") {
-		t.Errorf("no signal that analyze was dropped:\n%.400s", out)
+	if tool.Name == "" {
+		t.Fatal("advise is not registered")
 	}
-}
-
-// A validation error is the bigger news, but it must not swallow the fact that
-// the caller asked for the one thing this mode cannot do.
-func TestAdviseSaysAnalyzeWasIgnoredEvenOnInvalidSQL(t *testing.T) {
-	c := setupOfflineTest(t)
-	out := callTool(t, c, "advise", map[string]any{
-		"sql": "SELECT nosuchcolumn FROM nosuchtable", "analyze": true,
-	})
-	if !strings.Contains(out, "analyze needs a database connection") {
-		t.Errorf("no signal that analyze was dropped:\n%.400s", out)
+	if _, ok := tool.InputSchema.Properties["analyze"]; ok {
+		t.Error("analyze is declared on an offline server")
+	}
+	if strings.Contains(tool.Description, "EXPLAIN ANALYZE") {
+		t.Errorf("description promises execution: %q", tool.Description)
+	}
+	for _, want := range []string{"plan-shape", "corrected_sql", "Needs no database connection"} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("description missing %q: %q", want, tool.Description)
+		}
+	}
+	if !boolPtrValue(t, tool.Annotations.ReadOnlyHint, "readOnlyHint") {
+		t.Error("readOnlyHint false on an offline server")
+	}
+	if boolPtrValue(t, tool.Annotations.DestructiveHint, "destructiveHint") {
+		t.Error("destructiveHint true on an offline server")
 	}
 }

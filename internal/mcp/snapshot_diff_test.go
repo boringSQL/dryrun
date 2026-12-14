@@ -125,7 +125,8 @@ func TestSnapshotDiff_TruncationEmitsNextPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := NewServer(nil, "", schemaWithTables("b2b2", t0.Add(time.Hour)), store, lint.DefaultConfig())
+	srv := NewOfflineServer(schemaWithTables("b2b2", t0.Add(time.Hour)), lint.DefaultConfig())
+	srv.SetHistory(store)
 	srv.SetSnapshotKey(key)
 
 	res, err := srv.handleSnapshotDiff(ctx, reqWith(map[string]any{"limit": float64(1)}))
@@ -210,7 +211,8 @@ func TestSnapshotDiff_OffsetPages(t *testing.T) {
 	if _, err := store.Put(ctx, key, history.WrapSchema(schemaWithTables("s-b", t0.Add(time.Hour)))); err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(nil, "", schemaWithTables("s-b", t0.Add(time.Hour)), store, lint.DefaultConfig())
+	srv := NewOfflineServer(schemaWithTables("s-b", t0.Add(time.Hour)), lint.DefaultConfig())
+	srv.SetHistory(store)
 	srv.SetSnapshotKey(key)
 
 	page := func(offset float64) (names []string, truncated bool) {

@@ -35,7 +35,7 @@ Once you have the snapshot, the CLI works offline:
 
 ### MCP server - give your AI assistant a schema brain
 
-The MCP server reads the same snapshot. It exposes 9 tools over stdio or SSE: schema exploration and search, query validation, plan analysis, migration checks, linting, vacuum health, and captured `pg_stat_statements` top queries. Your AI assistant understands your database while it writes SQL.
+The MCP server reads the same snapshot. It exposes 9 tools over stdio: schema exploration and search, query validation, plan analysis, migration checks, linting, vacuum health, and captured `pg_stat_statements` top queries. Your AI assistant understands your database while it writes SQL.
 
 No database connection needed. The assistant never sees credentials.
 
@@ -190,7 +190,7 @@ Without a snapshot the server still starts, and its tools answer that no schema 
 
 For projects with multiple databases, run one `dryrun mcp-serve` per database and add an entry per server in your client config. Native multi-database serving inside one MCP process is tracked in [#7](https://github.com/boringSQL/dryrun/issues/7).
 
-See the [Tutorial](TUTORIAL.md) for live database setup, SSE transport, and Claude Desktop configuration.
+See the [Tutorial](TUTORIAL.md) for the capture workflow and Claude Desktop configuration.
 
 ## Quickstart
 

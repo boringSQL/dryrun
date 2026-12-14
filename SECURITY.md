@@ -65,8 +65,8 @@ through the default connection path fails with SQLSTATE `25006`, a
 privileged role is refused, and the session GUCs are actually set.
 
 No command can write to a PostgreSQL catalog. The connection layer makes
-every session read-only, and there is no sanctioned writer that opts out:
-`EXPLAIN` runs in a rolled-back transaction and never injects statistics.
+every session read-only, and there is no sanctioned writer that opts out.
+No command runs EXPLAIN or injects statistics.
 
 Of the prod-reading commands, `init` and `snapshot take` write the
 shared `history.db`. Both apply the masking policy in-process *before*

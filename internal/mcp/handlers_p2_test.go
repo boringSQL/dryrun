@@ -6,14 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mark3labs/mcp-go/mcp"
-
-	"github.com/boringsql/dryrun/pkg/lint"
 )
 
-// Offline advise with no plan returns validation plus a hint naming both ways
-// to get plan-based advice: bring a plan, or connect a database.
+// Offline advise with no plan returns validation plus a hint naming plan_json.
 func TestAdvise_OfflineReturnsValidationAndHint(t *testing.T) {
 	c := setupOfflineTest(t)
 	out := callTool(t, c, "advise", map[string]any{
@@ -29,7 +25,7 @@ func TestAdvise_OfflineReturnsValidationAndHint(t *testing.T) {
 	}
 	meta, _ := decoded["_meta"].(map[string]any)
 	hint, _ := meta["hint"].(string)
-	for _, want := range []string{"plan_json", "--db"} {
+	for _, want := range []string{"plan_json"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("hint does not mention %s: %q", want, hint)
 		}
@@ -181,68 +177,6 @@ func TestAdvise_ReadsASuppliedPlanOffline(t *testing.T) {
 	}
 }
 
-// Both flags name a plan, and they name different ones: a plan captured on
-// prod, and whatever EXPLAIN ANALYZE would produce here and now. Silently
-// picking one is worse than refusing.
-func TestAdvise_RejectsAnalyzeWithASuppliedPlan(t *testing.T) {
-	srv := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
-	srv.pool = &pgxpool.Pool{}
-
-	var req mcp.CallToolRequest
-	req.Params.Arguments = map[string]any{
-		"sql": "SELECT 1", "analyze": true,
-		"plan_json": map[string]any{"Plan": map[string]any{"Node Type": "Result"}},
-	}
-	res, err := srv.handleAdvise(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatal("analyze together with plan_json was accepted")
-	}
-	if txt, ok := res.Content[0].(mcp.TextContent); !ok || !strings.Contains(txt.Text, "plan_json") {
-		t.Errorf("error should name the conflict: %v", res.Content)
-	}
-}
-
-// A supplied plan wins over EXPLAIN. The proof is mechanical: the pool here is
-// a zero value, so taking the EXPLAIN path at all would panic.
-func TestAdvise_SuppliedPlanShortCircuitsExplain(t *testing.T) {
-	srv := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
-	srv.pool = &pgxpool.Pool{}
-
-	var req mcp.CallToolRequest
-	req.Params.Arguments = map[string]any{
-		"sql": "SELECT * FROM users",
-		"plan_json": map[string]any{"Plan": map[string]any{
-			"Node Type": "Seq Scan", "Relation Name": "users", "Schema": "public",
-			"Plan Rows": 50000.0,
-		}},
-	}
-	res, err := srv.handleAdvise(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("supplied plan rejected: %v", res.Content)
-	}
-
-	// advise records an EXPLAIN failure rather than returning an error, so the
-	// payload is what says which path ran
-	var payload map[string]any
-	if txt, ok := res.Content[0].(mcp.TextContent); ok {
-		if err := json.Unmarshal([]byte(txt.Text), &payload); err != nil {
-			t.Fatalf("not JSON: %v", err)
-		}
-	}
-	if _, attempted := payload["explain_error"]; attempted {
-		t.Error("EXPLAIN was attempted despite plan_json")
-	}
-	if _, read := payload["plan_warnings"]; !read {
-		t.Errorf("the supplied plan was not read: %v", payload)
-	}
-}
-
 // A plan the caller meant to pass but malformed must fail loudly, not fall
 // back to "no plan" and answer a smaller question.
 func TestAdvise_MalformedPlanIsAnError(t *testing.T) {
@@ -292,25 +226,6 @@ func TestAdvise_TextPlanSaysWhatIsWanted(t *testing.T) {
 	})
 	if !strings.Contains(out, "not the text plan") {
 		t.Errorf("unhelpful error for a pasted text plan: %s", out)
-	}
-}
-
-// Offline, analyze cannot produce a plan, so a caller passing both has asked
-// for something fully answerable. Refusing it would be pedantry.
-func TestAdvise_OfflineAcceptsAnalyzeBesideAPlan(t *testing.T) {
-	c := setupOfflineTest(t)
-	out := callTool(t, c, "advise", map[string]any{
-		"sql": "SELECT * FROM users", "analyze": true,
-		"plan_json": map[string]any{"Plan": map[string]any{
-			"Node Type": "Seq Scan", "Relation Name": "users", "Schema": "public",
-			"Plan Rows": 50000.0,
-		}},
-	})
-	if !strings.Contains(out, "plan_warnings") {
-		t.Errorf("the supplied plan was refused offline: %s", out)
-	}
-	if !strings.Contains(out, "analyze needs a database connection") {
-		t.Errorf("no note that analyze was ignored: %s", out)
 	}
 }
 

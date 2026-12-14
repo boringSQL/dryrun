@@ -6,8 +6,7 @@ import (
 )
 
 // mcp-go's NewTool defaults every tool to readOnly=false, destructive=true,
-// openWorld=true -- the opposite of what all but one of ours do. Each tool must
-// state its own.
+// openWorld=true -- the opposite of what ours do. Each tool must state its own.
 var (
 	// answers from the loaded snapshot, never the database; _meta may add a freshness note from the local history
 	annSnapshot = mcp.WithToolAnnotation(mcp.ToolAnnotation{
@@ -22,13 +21,6 @@ var (
 		DestructiveHint: mcp.ToBoolPtr(false),
 		IdempotentHint:  mcp.ToBoolPtr(false),
 		OpenWorldHint:   mcp.ToBoolPtr(false),
-	})
-	// analyze=true runs the caller's SQL verbatim, which may be DML
-	annLiveExec = mcp.WithToolAnnotation(mcp.ToolAnnotation{
-		ReadOnlyHint:    mcp.ToBoolPtr(false),
-		DestructiveHint: mcp.ToBoolPtr(true),
-		IdempotentHint:  mcp.ToBoolPtr(false),
-		OpenWorldHint:   mcp.ToBoolPtr(true),
 	})
 )
 
@@ -46,34 +38,20 @@ func (s *Server) RegisterOffline(srv *mcpserver.MCPServer) {
 	s.registerSchemaTools(srv)
 }
 
-// advise executes only through analyze=true, which needs a connection. Without
-// one the parameter, the sentence describing it and the destructive annotation
-// all have to go, or the tool advertises an execution path it does not have.
+// advise works from the snapshot and a caller-supplied plan; it never runs SQL.
 func (s *Server) adviseTool() mcp.Tool {
-	// both modes return it, so the claim is written once
 	const returns = "It returns corrected_sql when every unknown name has one obvious candidate; it never rewrites the query for performance."
 
-	opts := []mcp.ToolOption{
+	return mcp.NewTool("advise",
 		mcp.WithString("sql", mcp.Required(), mcp.Description("SQL query.")),
 		mcp.WithAny("plan_json",
 			mcp.Description("An EXPLAIN plan you already have, pasted by the user or captured in CI: the [{\"Plan\": ...}] array EXPLAIN (FORMAT JSON) returns, or the unwrapped {\"Plan\": ...} object. A JSON string of either is accepted too, since clients re-encode structured arguments. Read as given; advise never re-runs it."),
 			func(schema map[string]any) { schema["type"] = []string{"object", "array", "string"} },
 		),
 		mcp.WithBoolean("include_index_suggestions", mcp.DefaultBool(true), mcp.Description("Include index suggestions (default true).")),
-	}
-	if s.pool == nil {
-		opts = append(opts,
-			mcp.WithDescription("One-shot review of a single query: validation and index suggestions from the snapshot, plus plan-shape advice and plan warnings when you pass plan_json -- a plan the user pasted or CI captured. Needs no database connection and executes nothing; without plan_json there is simply no plan to read. "+returns),
-			annSnapshot,
-		)
-	} else {
-		opts = append(opts,
-			mcp.WithDescription("One-shot review of a single query: validation, plan shape, and index suggestions. Pass plan_json to interpret a plan you already hold; otherwise advise runs EXPLAIN itself. analyze=true runs EXPLAIN ANALYZE, which EXECUTES the SQL in a rolled-back transaction -- writes do not persist, but their work and any triggers still run, and it cannot be combined with plan_json. "+returns),
-			mcp.WithBoolean("analyze", mcp.Description("Run EXPLAIN ANALYZE (executes the query). Not with plan_json.")),
-			annLiveExec,
-		)
-	}
-	return mcp.NewTool("advise", opts...)
+		mcp.WithDescription("One-shot review of a single query: validation and index suggestions from the snapshot, plus plan-shape advice and plan warnings when you pass plan_json -- a plan the user pasted or CI captured. Needs no database connection and executes nothing; without plan_json there is simply no plan to read. "+returns),
+		annSnapshot,
+	)
 }
 
 // registerSchemaTools registers the schema-only subset (no history.db, no pool).

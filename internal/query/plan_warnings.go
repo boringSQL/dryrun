@@ -7,6 +7,15 @@ import (
 	"github.com/boringsql/dryrun/pkg/jit"
 )
 
+type (
+	PlanWarning struct {
+		Severity string  `json:"severity"`
+		Message  string  `json:"message"`
+		NodeType string  `json:"node_type"`
+		Detail   *string `json:"detail,omitempty"`
+	}
+)
+
 const seqScanRowThreshold = 5_000.0
 
 func DetectPlanWarnings(plan *PlanNode, snap *schema.SchemaSnapshot) []PlanWarning {

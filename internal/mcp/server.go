@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/boringsql/dryrun/internal/buildinfo"
 	"github.com/boringsql/dryrun/internal/dryrun"
 	"github.com/boringsql/dryrun/internal/history"
@@ -20,8 +18,6 @@ import (
 
 type (
 	Server struct {
-		pool      *pgxpool.Pool
-		dbURL     string
 		annotated *schema.AnnotatedSchema
 		// stats bound to a schema hash older than the served one
 		pendingStamps captureStamps
@@ -35,16 +31,6 @@ type (
 		inventory     historyInventory
 	}
 )
-
-func NewServer(pool *pgxpool.Pool, dbURL string, snap *schema.SchemaSnapshot, hist *history.Store, lintCfg lint.Config) *Server {
-	return &Server{
-		pool:       pool,
-		dbURL:      dbURL,
-		annotated:  &schema.AnnotatedSchema{Schema: snap},
-		history:    hist,
-		lintConfig: lintCfg,
-	}
-}
 
 func NewOfflineServer(snap *schema.SchemaSnapshot, lintCfg lint.Config) *Server {
 	slog.Debug("offline server", "tables", len(snap.Tables), "database", snap.Database)
@@ -179,9 +165,6 @@ func (s *Server) getSchema() (*schema.SchemaSnapshot, error) {
 }
 
 func (s *Server) modeStr() string {
-	if s.pool != nil {
-		return "live"
-	}
 	return "offline"
 }
 
