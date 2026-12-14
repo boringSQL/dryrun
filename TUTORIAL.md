@@ -76,7 +76,7 @@ claude mcp add dryrun -- dryrun mcp-serve
 
 No DB credentials needed. Available tools: `find_objects`, `describe_table`, `validate_query`, `check_migration`, `lint_schema`, `detect`, `advise`, `snapshot_diff`, `list_top_queries`. `advise` reviews a plan you pass it as `plan_json` — a plan the user pasted or CI captured — so plan advice does not need credentials either.
 
-Not available without a live DB: `check_drift`, `columnar_report`.
+Not available without a live DB: `columnar_report`.
 
 ---
 
@@ -315,7 +315,6 @@ Connect your MCP client to `http://host:3000/sse`.
 | `detect` | No | Health checks: stale stats, unused indexes, seq-scan anomalies, bloat, vacuum health |
 | `advise` | Hybrid | Query review: validation + index suggestions offline, plus plan review with a DB |
 | `list_top_queries` | No | Captured pg_stat_statements shapes, ranked, per node |
-| `check_drift` | **Yes** | Compare live database schema against saved snapshot |
 | `columnar_report` | **Yes** | AlloyDB only: columnar-engine state and findings |
 
 \* `snapshot_diff` needs snapshot history; without a live DB it compares saved snapshots only.

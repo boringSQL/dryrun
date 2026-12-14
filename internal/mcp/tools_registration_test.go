@@ -228,7 +228,7 @@ func TestToolsRegistration_OfflineToolSurface(t *testing.T) {
 	}
 	// online-only tools must NOT be registered offline, and analyze_plan is
 	// gone entirely -- advise reads a supplied plan now
-	for _, online := range []string{"check_drift", "analyze_plan"} {
+	for _, online := range []string{"check_drift", "explain_query", "analyze_plan"} {
 		if got[online] {
 			t.Errorf("online-only tool %q should not be registered offline", online)
 		}
@@ -354,9 +354,8 @@ func TestAdviseOffersAnalyzeOnlyWithAConnection(t *testing.T) {
 	})
 }
 
-// explain_query was removed: live plan reading stays opt-in via advise, and
-// the tool must not reappear even when a live connection is configured.
-func TestExplainQueryIsNotRegisteredLive(t *testing.T) {
+// Removed tools must stay gone even when a live connection is configured.
+func TestRemovedToolsNotRegisteredLive(t *testing.T) {
 	srv := NewOfflineServer(loadDemoSchema(t), lint.DefaultConfig())
 	srv.pool = &pgxpool.Pool{}
 
@@ -365,8 +364,9 @@ func TestExplainQueryIsNotRegisteredLive(t *testing.T) {
 		t.Fatalf("ListTools: %v", err)
 	}
 	for _, tool := range list.Tools {
-		if tool.Name == "explain_query" {
-			t.Fatal("explain_query is still registered on the live surface")
+		switch tool.Name {
+		case "explain_query", "check_drift":
+			t.Errorf("%s is still registered on the live surface", tool.Name)
 		}
 	}
 }

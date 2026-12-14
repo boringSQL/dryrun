@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"sync"
@@ -16,9 +15,6 @@ import (
 const (
 	// rides every tool call, so it is answered from cache between checks
 	freshnessTTL = 20 * time.Second
-
-	baselineHistory = "history"
-	baselineLoaded  = "loaded_schema"
 )
 
 type (
@@ -29,32 +25,6 @@ type (
 		servedAt  time.Time
 	}
 )
-
-// driftBaseline answers drift against what history.db holds for this key, not
-// whatever this process is serving.
-func (s *Server) driftBaseline(ctx context.Context) (*schema.SchemaSnapshot, string, error) {
-	hist, key := s.historyKey()
-	if hist != nil {
-		if note := s.historyNote(); note != nil {
-			return nil, "", errors.New(*note)
-		}
-		snap, err := hist.GetSchema(ctx, key, history.NewRefLatest())
-		switch {
-		case err == nil && snap != nil:
-			return snap, baselineHistory, nil
-		case err != nil && !errors.Is(err, history.ErrSnapshotNotFound):
-			// falling back would measure drift against the baseline itself
-			return nil, "", fmt.Errorf("cannot read the stored snapshot: %w", err)
-		}
-		slog.Debug("no stored snapshot for key", "project", key.ProjectID, "database", key.DatabaseID)
-	}
-
-	snap, err := s.getSchema()
-	if err != nil {
-		return nil, "", err
-	}
-	return snap, baselineLoaded, nil
-}
 
 func (s *Server) historyKey() (*history.Store, history.SnapshotKey) {
 	s.mu.RLock()

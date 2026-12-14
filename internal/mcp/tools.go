@@ -49,7 +49,7 @@ func (s *Server) Register(srv *mcpserver.MCPServer) {
 	if s.pool != nil {
 		s.registerLiveTools(srv)
 	} else {
-		slog.Info("offline mode: check_drift, columnar_report not available")
+		slog.Info("offline mode: columnar_report not available")
 	}
 }
 
@@ -219,7 +219,7 @@ func (s *Server) registerSchemaTools(srv *mcpserver.MCPServer) {
 func (s *Server) registerHistoryTools(srv *mcpserver.MCPServer) {
 	srv.AddTool(
 		mcp.NewTool("snapshot_diff",
-			mcp.WithDescription("When something changed and you need to know what: the schema DDL delta between two snapshots, plus planner sizing, activity, and query-shape drift correlated to the same capture window. Needs no database connection, but does need two snapshots in the local history. Snapshot-to-snapshot only, never against the live database (check_drift); it reports what moved, not why. Totals are a delta over the interval between the two anchors, not a rate: capture cadence is irregular, so deltas over unequal intervals do not compare. Each per-node query delta reports that interval as `window` in nanoseconds (window_minutes is a different number: how far a planner or activity capture may sit from an anchor to be correlated to it); planner and activity deltas carry none, so use the anchors' taken_at. Divide by it only when incomparable is empty and window is above zero, and never for an entry whose status is reset or truncated: their delta is a cumulative counter, which is why they are counted in not_subtractable and left out of totals. Caveat codes qualify query numbers rather than refute them; summary.query_caveat_codes and the notes explain each. plan_shifts flags queryids whose blocks per call stepped up against the three prior windows while rows per call did not (suspected plan flips, ranked by excess blocks); read `suppressed` and `no_baseline` before treating an empty list as no flips. An activity or query delta with incomparable set was refused (one label covered two servers) and carries no rows; it is not a quiet node. _meta.history, when present, says what the local store holds per stream and over what span. A result over ~64 KB is cut (truncated_by=bytes); page it with the offset in _meta.next, since raising limit will not help."),
+			mcp.WithDescription("When something changed and you need to know what: the schema DDL delta between two snapshots, plus planner sizing, activity, and query-shape drift correlated to the same capture window. Needs no database connection, but does need two snapshots in the local history. Snapshot-to-snapshot only, never against the live database; it reports what moved, not why. Totals are a delta over the interval between the two anchors, not a rate: capture cadence is irregular, so deltas over unequal intervals do not compare. Each per-node query delta reports that interval as `window` in nanoseconds (window_minutes is a different number: how far a planner or activity capture may sit from an anchor to be correlated to it); planner and activity deltas carry none, so use the anchors' taken_at. Divide by it only when incomparable is empty and window is above zero, and never for an entry whose status is reset or truncated: their delta is a cumulative counter, which is why they are counted in not_subtractable and left out of totals. Caveat codes qualify query numbers rather than refute them; summary.query_caveat_codes and the notes explain each. plan_shifts flags queryids whose blocks per call stepped up against the three prior windows while rows per call did not (suspected plan flips, ranked by excess blocks); read `suppressed` and `no_baseline` before treating an empty list as no flips. An activity or query delta with incomparable set was refused (one label covered two servers) and carries no rows; it is not a quiet node. _meta.history, when present, says what the local store holds per stream and over what span. A result over ~64 KB is cut (truncated_by=bytes); page it with the offset in _meta.next, since raising limit will not help."),
 			mcp.WithString("from", mcp.Description("Base snapshot: 'latest~N' or a content-hash prefix. Default 'latest~1'. latest~N counts captures, not changes: a node captured while unchanged stores an identical snapshot, so an empty delta can mean nothing moved between two real captures.")),
 			mcp.WithString("to", mcp.Description("Target snapshot: 'latest' or a content-hash prefix. Default 'latest'.")),
 			mcp.WithString("kind",
@@ -264,14 +264,7 @@ func (s *Server) registerHistoryTools(srv *mcpserver.MCPServer) {
 
 // registerLiveTools registers the tools that need a live db connection.
 func (s *Server) registerLiveTools(srv *mcpserver.MCPServer) {
-	slog.Debug("registering online-only tools", "tools", "check_drift,columnar_report")
-	srv.AddTool(
-		mcp.NewTool("check_drift",
-			mcp.WithDescription("When a migration may have run since the snapshot, or before acting on an offline answer that is expensive to get wrong: compares the live database against the newest snapshot in the local history and reports ahead, behind, or diverged with the objects that differ, naming the baseline it used. Requires a connection, so it is absent in offline mode. Read-only: it refreshes nothing (`dryrun snapshot capture` does) and changes nothing."),
-			annLiveRead,
-		),
-		s.handleCheckDrift,
-	)
+	slog.Debug("registering online-only tools", "tools", "columnar_report")
 	srv.AddTool(
 		mcp.NewTool("columnar_report",
 			mcp.WithDescription("AlloyDB only, when a scan should be served by the columnar engine and is not: resident columns, empty column store, stale blocks, with findings. Needs a live AlloyDB connection: it errors on stock PostgreSQL and is absent in offline mode. Read-only; it populates and configures nothing."),

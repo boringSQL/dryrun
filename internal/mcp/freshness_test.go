@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mark3labs/mcp-go/mcp"
-
 	"github.com/boringsql/dryrun/internal/history"
 	"github.com/boringsql/dryrun/internal/schema"
 	"github.com/boringsql/dryrun/pkg/lint"
@@ -60,56 +58,6 @@ func serverWithHistory(t *testing.T, loaded *schema.SchemaSnapshot, hist *histor
 	srv.SetHistory(hist)
 	srv.SetSnapshotKey(testKey)
 	return srv
-}
-
-// The bug this exists to prevent: with --db the served schema is an
-// introspection taken at process start, so drift measured against it answers
-// "did DDL change since startup" and never "did someone migrate".
-func TestDriftBaselineIsTheStoredSnapshot(t *testing.T) {
-	hist := historyStore(t)
-	stored := datedSnap(t, time.Now().Add(-48*time.Hour).UTC(), "from_history")
-	put(t, hist, stored)
-
-	// what a --db server would be serving: a fresh introspection
-	srv := serverWithHistory(t, datedSnap(t, time.Now().UTC(), "from_startup_introspection"), hist)
-
-	got, baseline, err := srv.driftBaseline(context.Background())
-	if err != nil {
-		t.Fatalf("driftBaseline: %v", err)
-	}
-	if got == nil || len(got.Tables) != 1 {
-		t.Fatalf("no baseline: %+v", got)
-	}
-	if got.Tables[0].Name != "from_history" {
-		t.Errorf("drift measured against %q, not the stored snapshot", got.Tables[0].Name)
-	}
-	if baseline != baselineHistory {
-		t.Errorf("baseline = %q", baseline)
-	}
-}
-
-func TestDriftBaselineFallsBackToTheLoadedSchema(t *testing.T) {
-	loaded := datedSnap(t, time.Now().UTC(), "loaded")
-	for _, tc := range []struct {
-		name string
-		srv  *Server
-	}{
-		{"no history at all", NewOfflineServerAnnotated(&schema.AnnotatedSchema{Schema: loaded}, lint.DefaultConfig())},
-		{"history with nothing for this key", serverWithHistory(t, loaded, historyStore(t))},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, baseline, err := tc.srv.driftBaseline(context.Background())
-			if err != nil {
-				t.Fatalf("driftBaseline: %v", err)
-			}
-			if got == nil || got.Tables[0].Name != "loaded" {
-				t.Fatalf("want the loaded schema, got %+v", got)
-			}
-			if baseline != baselineLoaded {
-				t.Errorf("baseline should name the fallback, got %q", baseline)
-			}
-		})
-	}
 }
 
 func servedTable(t *testing.T, srv *Server) string {
@@ -649,94 +597,6 @@ func TestAdoptRefusesAnotherDatabase(t *testing.T) {
 	srv := serverWithHistory(t, datedSnap(t, older, "old"), hist)
 	if got := servedTable(t, srv); got != "old" {
 		t.Errorf("adopted another database's snapshot: %q", got)
-	}
-}
-
-func TestDatabaseMismatch(t *testing.T) {
-	snapOf := func(db string) *schema.SchemaSnapshot {
-		return &schema.SchemaSnapshot{Database: db}
-	}
-	if msg := databaseMismatch(snapOf("prod"), snapOf("staging")); msg == "" {
-		t.Error("prod snapshot against a staging connection reported as drift")
-	} else if !strings.Contains(msg, "prod") || !strings.Contains(msg, "staging") {
-		t.Errorf("message should name both: %s", msg)
-	}
-	for _, tc := range [][2]string{{"app", "app"}, {"", "app"}, {"app", ""}} {
-		if msg := databaseMismatch(snapOf(tc[0]), snapOf(tc[1])); msg != "" {
-			t.Errorf("databaseMismatch(%q, %q) = %s", tc[0], tc[1], msg)
-		}
-	}
-}
-
-func driftText(t *testing.T, res *mcp.CallToolResult) string {
-	t.Helper()
-	if len(res.Content) == 0 {
-		t.Fatal("empty result")
-	}
-	tc, ok := res.Content[0].(mcp.TextContent)
-	if !ok {
-		t.Fatalf("want text content, got %T", res.Content[0])
-	}
-	return tc.Text
-}
-
-// The regression this whole change exists to prevent: drift measured against
-// the schema this process introspected at startup always reads as clean.
-func TestCheckDriftMeasuresAgainstTheStoredSnapshot(t *testing.T) {
-	hist := historyStore(t)
-	stored := datedSnap(t, time.Now().Add(-48*time.Hour).UTC(), "old_table")
-	put(t, hist, stored)
-
-	// live has a table the stored snapshot does not: real drift
-	live := datedSnap(t, time.Now().UTC(), "old_table")
-	live.Tables = append(live.Tables, schema.Table{
-		Schema: "public", Name: "added_by_a_migration",
-		Columns: []schema.Column{{Name: "id", Ordinal: 1, TypeName: "bigint"}},
-	})
-
-	// what a --db server serves: an introspection of that same live database
-	srv := serverWithHistory(t, live, hist)
-
-	out := driftText(t, srv.driftAgainst(context.Background(), live))
-	if strings.Contains(out, "No drift detected") {
-		t.Fatalf("drift measured against the startup introspection:\n%s", out)
-	}
-	if !strings.Contains(out, `"baseline": "history"`) {
-		t.Errorf("response should name the baseline:\n%.400s", out)
-	}
-	if !strings.Contains(out, "added_by_a_migration") {
-		t.Errorf("the migrated table should appear:\n%.400s", out)
-	}
-}
-
-// With nothing stored the comparison is introspection against introspection,
-// which cannot show a migration that ran before startup. Say so.
-func TestCheckDriftAdmitsAVacuousBaseline(t *testing.T) {
-	live := datedSnap(t, time.Now().UTC(), "t")
-	srv := NewOfflineServerAnnotated(&schema.AnnotatedSchema{Schema: live}, lint.DefaultConfig())
-
-	out := driftText(t, srv.driftAgainst(context.Background(), live))
-	if !strings.Contains(out, "No drift detected") {
-		t.Fatalf("identical snapshots should read as no drift:\n%s", out)
-	}
-	if !strings.Contains(out, "cannot show a migration that ran before it") {
-		t.Errorf("a vacuous baseline has to say so:\n%s", out)
-	}
-}
-
-func TestCheckDriftRefusesAnotherDatabase(t *testing.T) {
-	hist := historyStore(t)
-	stored := datedSnap(t, time.Now().Add(-time.Hour).UTC(), "t")
-	stored.Database = "prod"
-	put(t, hist, stored)
-
-	live := datedSnap(t, time.Now().UTC(), "t")
-	live.Database = "staging"
-
-	srv := serverWithHistory(t, live, hist)
-	out := driftText(t, srv.driftAgainst(context.Background(), live))
-	if !strings.Contains(out, "not drift") {
-		t.Errorf("comparing prod history against a staging connection:\n%s", out)
 	}
 }
 
