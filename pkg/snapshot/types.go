@@ -506,14 +506,84 @@ type ReplicationPeerActivity struct {
 	ReplayLagMs     *float64 `json:"replay_lag_ms,omitempty"`
 }
 
+// One row of pg_stat_wal. Fields removed or added across majors are pointers,
+// absent when the server does not have the column.
+type (
+	WalActivity struct {
+		WalRecords       int64      `json:"wal_records"`
+		WalFPI           int64      `json:"wal_fpi"`
+		WalBytes         int64      `json:"wal_bytes"`
+		WalBuffersFull   int64      `json:"wal_buffers_full"`
+		StatsReset       *time.Time `json:"stats_reset,omitempty"`
+		WalWrite         *int64     `json:"wal_write,omitempty"`
+		WalSync          *int64     `json:"wal_sync,omitempty"`
+		WalWriteTime     *float64   `json:"wal_write_time,omitempty"`
+		WalSyncTime      *float64   `json:"wal_sync_time,omitempty"`
+		WalFPIBytes      *int64     `json:"wal_fpi_bytes,omitempty"`
+		TrackWalIOTiming *bool      `json:"track_wal_io_timing,omitempty"`
+		WalSyncMethod    *string    `json:"wal_sync_method,omitempty"`
+	}
+
+	// One row of pg_stat_bgwriter; backend counters are PG16 and older.
+	BgwriterActivity struct {
+		BuffersClean        int64      `json:"buffers_clean"`
+		MaxwrittenClean     int64      `json:"maxwritten_clean"`
+		BuffersAlloc        int64      `json:"buffers_alloc"`
+		StatsReset          *time.Time `json:"stats_reset,omitempty"`
+		BuffersBackend      *int64     `json:"buffers_backend,omitempty"`
+		BuffersBackendFsync *int64     `json:"buffers_backend_fsync,omitempty"`
+	}
+)
+
 // Checkpoint counters; PG17 moved them from pg_stat_bgwriter to pg_stat_checkpointer
 // under renamed columns, so View records which catalog answered.
 type CheckpointerActivity struct {
-	CheckpointsTimed int64      `json:"checkpoints_timed"`
-	CheckpointsReq   int64      `json:"checkpoints_req"`
-	View             string     `json:"view"`
-	StatsReset       *time.Time `json:"stats_reset,omitempty"`
+	CheckpointsTimed int64  `json:"checkpoints_timed"`
+	CheckpointsReq   int64  `json:"checkpoints_req"`
+	View             string `json:"view"`
+	// PG17+ CheckpointsTimed includes skipped checkpoints; NumDone (PG18+) is comparable.
+	CheckpointWriteTime *float64   `json:"checkpoint_write_time,omitempty"`
+	CheckpointSyncTime  *float64   `json:"checkpoint_sync_time,omitempty"`
+	BuffersCheckpoint   *int64     `json:"buffers_checkpoint,omitempty"`
+	RestartpointsTimed  *int64     `json:"restartpoints_timed,omitempty"`
+	RestartpointsReq    *int64     `json:"restartpoints_req,omitempty"`
+	RestartpointsDone   *int64     `json:"restartpoints_done,omitempty"`
+	NumDone             *int64     `json:"num_done,omitempty"`
+	SlruWritten         *int64     `json:"slru_written,omitempty"`
+	StatsReset          *time.Time `json:"stats_reset,omitempty"`
 }
+
+// pg_stat_io rows (PG16+); row columns the server never populates are nil.
+type (
+	IoActivity struct {
+		Rows          []IoActivityEntry `json:"rows,omitempty"`
+		StatsReset    *time.Time        `json:"stats_reset,omitempty"`
+		TrackIOTiming *bool             `json:"track_io_timing,omitempty"`
+	}
+
+	IoActivityEntry struct {
+		BackendType   string   `json:"backend_type"`
+		Object        string   `json:"object"`
+		Context       string   `json:"context"`
+		Reads         *int64   `json:"reads,omitempty"`
+		ReadTime      *float64 `json:"read_time,omitempty"`
+		Writes        *int64   `json:"writes,omitempty"`
+		WriteTime     *float64 `json:"write_time,omitempty"`
+		Writebacks    *int64   `json:"writebacks,omitempty"`
+		WritebackTime *float64 `json:"writeback_time,omitempty"`
+		Extends       *int64   `json:"extends,omitempty"`
+		ExtendTime    *float64 `json:"extend_time,omitempty"`
+		OpBytes       *int64   `json:"op_bytes,omitempty"`
+		ReadBytes     *int64   `json:"read_bytes,omitempty"`
+		WriteBytes    *int64   `json:"write_bytes,omitempty"`
+		ExtendBytes   *int64   `json:"extend_bytes,omitempty"`
+		Hits          *int64   `json:"hits,omitempty"`
+		Evictions     *int64   `json:"evictions,omitempty"`
+		Reuses        *int64   `json:"reuses,omitempty"`
+		Fsyncs        *int64   `json:"fsyncs,omitempty"`
+		FsyncTime     *float64 `json:"fsync_time,omitempty"`
+	}
+)
 
 // The oldest xmin at capture, one row per holder. Nil means the read failed or
 // predates this field; non-nil with no Holders means captured and none found.
@@ -681,6 +751,9 @@ type (
 		ReplicationPeersReadOK *bool                     `json:"replication_peers_read_ok,omitempty"`
 		Checkpointer           *CheckpointerActivity     `json:"checkpointer,omitempty"`
 		XminHorizon            *XminHorizon              `json:"xmin_horizon,omitempty"`
+		Wal                    *WalActivity              `json:"wal,omitempty"`
+		Bgwriter               *BgwriterActivity         `json:"bgwriter,omitempty"`
+		Io                     *IoActivity               `json:"io,omitempty"`
 	}
 
 	// Before grouping, these are one queryid's counters. New fields must also go

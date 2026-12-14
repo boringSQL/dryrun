@@ -2,6 +2,7 @@ package schema
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,6 +101,7 @@ func CaptureActivityStats(ctx context.Context, pool Querier, schemaRefHash, sour
 	// shared tx; see the caveat at the CaptureQueryStats call site (cmd/dryrun/init.go).
 	slots, slotsOK := fetchReplicationSlots(ctx, pool)
 	peers, peersOK := fetchReplicationPeers(ctx, pool)
+	checkpointer, bgwriter := fetchCheckpointerAndBgwriterActivity(ctx, pool)
 	snap := &ActivityStatsSnapshot{
 		FormatVersion:          FormatVersion,
 		SchemaRefHash:          schemaRefHash,
@@ -111,8 +113,11 @@ func CaptureActivityStats(ctx context.Context, pool Querier, schemaRefHash, sour
 		ReplicationSlotsReadOK: &slotsOK,
 		ReplicationPeers:       peers,
 		ReplicationPeersReadOK: &peersOK,
-		Checkpointer:           fetchCheckpointerActivity(ctx, pool),
+		Checkpointer:           checkpointer,
+		Bgwriter:               bgwriter,
 		XminHorizon:            fetchXminHorizon(ctx, pool),
+		Wal:                    fetchWalActivity(ctx, pool),
+		Io:                     fetchIoActivity(ctx, pool),
 	}
 	snap.ContentHash = ComputeActivityContentHash(snap)
 	return snap, nil
@@ -613,23 +618,113 @@ func fetchReplicationPeers(ctx context.Context, pool Querier) ([]ReplicationPeer
 
 // pg_stat_checkpointer (PG17+) with pg_stat_bgwriter fallback; the renamed counters
 // are normalized to one shape, View records which answered.
-func fetchCheckpointerActivity(ctx context.Context, pool Querier) *CheckpointerActivity {
+func fetchCheckpointerAndBgwriterActivity(ctx context.Context, pool Querier) (*CheckpointerActivity, *BgwriterActivity) {
 	var hasCheckpointer bool
 	if err := pool.QueryRow(ctx, q("fetch-has-pg-stat-checkpointer")).Scan(&hasCheckpointer); err != nil {
 		slog.Debug("checkpointer stats unavailable; capturing without them", "error", err)
-		return nil
+		return nil, fetchBgwriterActivity(ctx, pool)
 	}
-	c := &CheckpointerActivity{View: "pg_stat_bgwriter"}
-	name := "fetch-checkpointer-stats-legacy"
 	if hasCheckpointer {
-		c.View = "pg_stat_checkpointer"
-		name = "fetch-checkpointer-stats-pg17"
+		return fetchCheckpointerActivity(ctx, pool), fetchBgwriterActivity(ctx, pool)
 	}
-	if err := pool.QueryRow(ctx, q(name)).Scan(&c.CheckpointsTimed, &c.CheckpointsReq, &c.StatsReset); err != nil {
+	return fetchLegacyBgwriterAndCheckpointer(ctx, pool)
+}
+
+func fetchCheckpointerActivity(ctx context.Context, pool Querier) *CheckpointerActivity {
+	c := &CheckpointerActivity{View: "pg_stat_checkpointer"}
+	// PG17+ num_timed includes skipped checkpoints; num_done (PG18+) is the comparable count.
+	if err := pool.QueryRow(ctx, q("fetch-checkpointer-stats-pg17")).Scan(
+		&c.CheckpointsTimed, &c.CheckpointsReq, &c.StatsReset,
+		&c.CheckpointWriteTime, &c.CheckpointSyncTime, &c.BuffersCheckpoint,
+		&c.RestartpointsTimed, &c.RestartpointsReq, &c.RestartpointsDone,
+		&c.NumDone, &c.SlruWritten,
+	); err != nil {
 		slog.Debug("checkpointer stats unavailable; capturing without them", "error", err)
 		return nil
 	}
 	return c
+}
+
+// One read of pg_stat_bgwriter serves both sections on PG15-16.
+func fetchLegacyBgwriterAndCheckpointer(ctx context.Context, pool Querier) (*CheckpointerActivity, *BgwriterActivity) {
+	c := &CheckpointerActivity{View: "pg_stat_bgwriter"}
+	var (
+		b     BgwriterActivity
+		reset *time.Time
+	)
+	if err := pool.QueryRow(ctx, q("fetch-legacy-bgwriter-and-checkpointer")).Scan(
+		&b.BuffersClean, &b.MaxwrittenClean, &b.BuffersAlloc, &reset,
+		&b.BuffersBackend, &b.BuffersBackendFsync,
+		&c.CheckpointsTimed, &c.CheckpointsReq,
+		&c.CheckpointWriteTime, &c.CheckpointSyncTime, &c.BuffersCheckpoint,
+	); err != nil {
+		slog.Debug("bgwriter/checkpointer stats unavailable; capturing without them", "error", err)
+		return nil, nil
+	}
+	b.StatsReset = reset
+	c.StatsReset = reset
+	return c, &b
+}
+
+// Best-effort; pg_stat_wal exists on every supported server version.
+func fetchWalActivity(ctx context.Context, pool Querier) *WalActivity {
+	var w WalActivity
+	if err := pool.QueryRow(ctx, q("fetch-wal-stats")).Scan(
+		&w.WalRecords, &w.WalFPI, &w.WalBytes, &w.WalBuffersFull, &w.StatsReset,
+		&w.WalWrite, &w.WalSync, &w.WalWriteTime, &w.WalSyncTime, &w.WalFPIBytes,
+		&w.TrackWalIOTiming, &w.WalSyncMethod,
+	); err != nil {
+		slog.Debug("pg_stat_wal unavailable; capturing without it", "error", err)
+		return nil
+	}
+	return &w
+}
+
+// Best-effort; nil on read failure.
+func fetchBgwriterActivity(ctx context.Context, pool Querier) *BgwriterActivity {
+	var b BgwriterActivity
+	if err := pool.QueryRow(ctx, q("fetch-bgwriter-stats")).Scan(
+		&b.BuffersClean, &b.MaxwrittenClean, &b.BuffersAlloc, &b.StatsReset,
+		&b.BuffersBackend, &b.BuffersBackendFsync,
+	); err != nil {
+		slog.Debug("pg_stat_bgwriter unavailable; capturing without it", "error", err)
+		return nil
+	}
+	return &b
+}
+
+// Best-effort; nil when pg_stat_io is missing (PG15) or unreadable.
+func fetchIoActivity(ctx context.Context, pool Querier) *IoActivity {
+	var hasIO bool
+	if err := pool.QueryRow(ctx, q("fetch-has-pg-stat-io")).Scan(&hasIO); err != nil {
+		slog.Debug("pg_stat_io probe unavailable; capturing without it", "error", err)
+		return nil
+	}
+	if !hasIO {
+		return nil
+	}
+	var (
+		raw         string
+		newestReset *time.Time
+		trackIO     *bool
+	)
+	if err := pool.QueryRow(ctx, q("fetch-io-stats")).Scan(&raw, &newestReset, &trackIO); err != nil {
+		slog.Debug("pg_stat_io unavailable; capturing without it", "error", err)
+		return nil
+	}
+	var entries []IoActivityEntry
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		slog.Debug("pg_stat_io decode failed; capturing without it", "error", err)
+		return nil
+	}
+	if len(entries) == 0 {
+		entries = nil
+	}
+	return &IoActivity{
+		Rows:          entries,
+		StatsReset:    newestReset,
+		TrackIOTiming: trackIO,
+	}
 }
 
 func FetchIsStandby(ctx context.Context, pool Querier) (bool, error) {

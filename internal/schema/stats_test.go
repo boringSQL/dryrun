@@ -119,6 +119,109 @@ func TestCaptureActivityStats_DatabaseScopedFields(t *testing.T) {
 	}
 }
 
+func requireActivityField(t *testing.T, major int, name string, present, want bool) {
+	t.Helper()
+	if present != want {
+		t.Errorf("PG%d: %s present=%v, want %v", major, name, present, want)
+	}
+}
+
+func TestCaptureActivityStats_ExtendedSections(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	major := serverMajor(t, ctx, pool)
+
+	activity, err := CaptureActivityStats(ctx, pool, "sref", "test-primary")
+	if err != nil {
+		t.Fatalf("activity capture: %v", err)
+	}
+
+	w := activity.Wal
+	if w == nil {
+		t.Fatal("expected Wal to be populated against a live Postgres")
+	}
+	if w.TrackWalIOTiming == nil || w.WalSyncMethod == nil {
+		t.Errorf("PG%d: wal settings missing: track=%v sync_method=%v", major, w.TrackWalIOTiming, w.WalSyncMethod)
+	}
+	requireActivityField(t, major, "wal_write", w.WalWrite != nil, major <= 17)
+	requireActivityField(t, major, "wal_sync", w.WalSync != nil, major <= 17)
+	requireActivityField(t, major, "wal_fpi_bytes", w.WalFPIBytes != nil, major >= 19)
+
+	b := activity.Bgwriter
+	if b == nil {
+		t.Fatal("expected Bgwriter to be populated against a live Postgres")
+	}
+	requireActivityField(t, major, "buffers_backend", b.BuffersBackend != nil, major <= 16)
+	requireActivityField(t, major, "buffers_backend_fsync", b.BuffersBackendFsync != nil, major <= 16)
+
+	c := activity.Checkpointer
+	if c == nil {
+		t.Fatal("expected Checkpointer to be populated against a live Postgres")
+	}
+	requireActivityField(t, major, "checkpoint_write_time", c.CheckpointWriteTime != nil, true)
+	requireActivityField(t, major, "checkpoint_sync_time", c.CheckpointSyncTime != nil, true)
+	requireActivityField(t, major, "buffers_checkpoint", c.BuffersCheckpoint != nil, true)
+	requireActivityField(t, major, "restartpoints_timed", c.RestartpointsTimed != nil, major >= 17)
+	requireActivityField(t, major, "restartpoints_req", c.RestartpointsReq != nil, major >= 17)
+	requireActivityField(t, major, "restartpoints_done", c.RestartpointsDone != nil, major >= 17)
+	requireActivityField(t, major, "num_done", c.NumDone != nil, major >= 18)
+	requireActivityField(t, major, "slru_written", c.SlruWritten != nil, major >= 18)
+
+	if major < 16 {
+		if activity.Io != nil {
+			t.Errorf("PG%d: pg_stat_io section should be absent, got %+v", major, activity.Io)
+		}
+		return
+	}
+	io := activity.Io
+	if io == nil {
+		t.Fatalf("PG%d: expected Io to be populated against a live Postgres", major)
+	}
+	if io.TrackIOTiming == nil {
+		t.Errorf("PG%d: io tracking setting missing", major)
+	}
+	var sawOpBytes, sawReadBytes, sawWalRow bool
+	for _, row := range io.Rows {
+		if !ioRowHasActivity(row) {
+			t.Errorf("PG%d: idle pg_stat_io row was captured: %+v", major, row)
+		}
+		if row.OpBytes != nil {
+			sawOpBytes = true
+		}
+		if row.ReadBytes != nil {
+			sawReadBytes = true
+		}
+		if row.Object == "wal" {
+			sawWalRow = true
+		}
+	}
+	requireActivityField(t, major, "op_bytes", sawOpBytes, major <= 17)
+	requireActivityField(t, major, "read_bytes", sawReadBytes, major >= 18)
+	if major < 18 && sawWalRow {
+		t.Errorf("PG%d: wal rows should not appear below PG18", major)
+	}
+}
+
+func ioRowHasActivity(row IoActivityEntry) bool {
+	for _, v := range []*int64{
+		row.Reads, row.Writes, row.Writebacks, row.Extends,
+		row.ReadBytes, row.WriteBytes, row.ExtendBytes,
+		row.Hits, row.Evictions, row.Reuses, row.Fsyncs,
+	} {
+		if v != nil && *v != 0 {
+			return true
+		}
+	}
+	for _, v := range []*float64{
+		row.ReadTime, row.WriteTime, row.WritebackTime, row.ExtendTime, row.FsyncTime,
+	} {
+		if v != nil && *v != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func TestReplicationSlotsQueries_ParseAgainstLiveDB(t *testing.T) {
 	pool := livePool(t)
 	ctx := context.Background()

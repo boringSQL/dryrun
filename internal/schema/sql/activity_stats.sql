@@ -92,13 +92,82 @@ SELECT COALESCE(application_name, '') AS application_name,
   FROM pg_catalog.pg_stat_replication
  ORDER BY application_name COLLATE "C", client_addr::text COLLATE "C", state COLLATE "C"
 
--- name: fetch-checkpointer-stats-pg17
-SELECT num_timed, num_requested, stats_reset
-  FROM pg_catalog.pg_stat_checkpointer
+-- name: fetch-wal-stats
+SELECT w.wal_records,
+       w.wal_fpi,
+       w.wal_bytes::int8 AS wal_bytes,
+       w.wal_buffers_full,
+       w.stats_reset,
+       (pg_catalog.to_jsonb(w) ->> 'wal_write')::int8 AS wal_write,
+       (pg_catalog.to_jsonb(w) ->> 'wal_sync')::int8 AS wal_sync,
+       (pg_catalog.to_jsonb(w) ->> 'wal_write_time')::float8 AS wal_write_time,
+       (pg_catalog.to_jsonb(w) ->> 'wal_sync_time')::float8 AS wal_sync_time,
+       (pg_catalog.to_jsonb(w) ->> 'wal_fpi_bytes')::int8 AS wal_fpi_bytes,
+       (SELECT s.setting::boolean
+          FROM pg_catalog.pg_settings s
+         WHERE s.name = 'track_wal_io_timing') AS track_wal_io_timing,
+       (SELECT s.setting
+          FROM pg_catalog.pg_settings s
+         WHERE s.name = 'wal_sync_method') AS wal_sync_method
+  FROM pg_catalog.pg_stat_wal w
 
--- name: fetch-checkpointer-stats-legacy
-SELECT checkpoints_timed, checkpoints_req, stats_reset
-  FROM pg_catalog.pg_stat_bgwriter
+-- name: fetch-bgwriter-stats
+SELECT b.buffers_clean,
+       b.maxwritten_clean,
+       b.buffers_alloc,
+       b.stats_reset,
+       (pg_catalog.to_jsonb(b) ->> 'buffers_backend')::int8 AS buffers_backend,
+       (pg_catalog.to_jsonb(b) ->> 'buffers_backend_fsync')::int8 AS buffers_backend_fsync
+  FROM pg_catalog.pg_stat_bgwriter b
+
+-- name: fetch-has-pg-stat-io
+SELECT to_regclass('pg_catalog.pg_stat_io') IS NOT NULL
+
+-- name: fetch-io-stats
+SELECT COALESCE(
+         pg_catalog.jsonb_agg(pg_catalog.to_jsonb(i) - 'stats_reset'
+                              ORDER BY i.backend_type COLLATE "C",
+                                       i.object COLLATE "C",
+                                       i.context COLLATE "C"),
+         '[]'::jsonb
+       )::text AS rows,
+       (SELECT max(i.stats_reset) FROM pg_catalog.pg_stat_io i) AS stats_reset,
+       (SELECT s.setting::boolean
+          FROM pg_catalog.pg_settings s
+         WHERE s.name = 'track_io_timing') AS track_io_timing
+  FROM pg_catalog.pg_stat_io i
+ WHERE EXISTS (SELECT 1
+                 FROM pg_catalog.jsonb_each_text(pg_catalog.to_jsonb(i)
+                       - 'backend_type' - 'object' - 'context' - 'stats_reset' - 'op_bytes') kv
+                WHERE kv.value <> '0')
+
+-- name: fetch-checkpointer-stats-pg17
+SELECT c.num_timed,
+       c.num_requested,
+       c.stats_reset,
+       c.write_time AS checkpoint_write_time,
+       c.sync_time AS checkpoint_sync_time,
+       c.buffers_written AS buffers_checkpoint,
+       c.restartpoints_timed,
+       c.restartpoints_req,
+       c.restartpoints_done,
+       (pg_catalog.to_jsonb(c) ->> 'num_done')::int8 AS num_done,
+       (pg_catalog.to_jsonb(c) ->> 'slru_written')::int8 AS slru_written
+  FROM pg_catalog.pg_stat_checkpointer c
+
+-- name: fetch-legacy-bgwriter-and-checkpointer
+SELECT b.buffers_clean,
+       b.maxwritten_clean,
+       b.buffers_alloc,
+       b.stats_reset,
+       b.buffers_backend,
+       b.buffers_backend_fsync,
+       b.checkpoints_timed,
+       b.checkpoints_req,
+       b.checkpoint_write_time,
+       b.checkpoint_sync_time,
+       b.buffers_checkpoint
+  FROM pg_catalog.pg_stat_bgwriter b
 
 -- name: fetch-xmin-holders
 -- Cluster-wide: an xid in any database holds the horizon. Per backend only the

@@ -385,6 +385,36 @@ func TestActivityContentHash_IncludesDatabaseScopedFields(t *testing.T) {
 	if ComputeActivityContentHash(withXminCheckedEmpty) == baseHash {
 		t.Error("XminHorizon checked with zero holders did not affect the content hash")
 	}
+
+	withWal := base()
+	withWal.Wal = &WalActivity{WalRecords: 1}
+	if ComputeActivityContentHash(withWal) == baseHash {
+		t.Error("Wal field change did not affect the content hash")
+	}
+
+	withBgwriter := base()
+	withBgwriter.Bgwriter = &BgwriterActivity{BuffersClean: 1}
+	if ComputeActivityContentHash(withBgwriter) == baseHash {
+		t.Error("Bgwriter field change did not affect the content hash")
+	}
+
+	withIO := base()
+	withIO.Io = &IoActivity{Rows: []IoActivityEntry{{BackendType: "client backend", Object: "relation", Context: "normal"}}}
+	if ComputeActivityContentHash(withIO) == baseHash {
+		t.Error("Io field change did not affect the content hash")
+	}
+}
+
+func TestActivityContentHash_CheckpointerWithoutExtendedFieldsKeepsDigest(t *testing.T) {
+	a := &ActivityStatsSnapshot{
+		SchemaRefHash: "sref",
+		Node:          NodeIdentity{Source: "primary"},
+		Checkpointer:  &CheckpointerActivity{CheckpointsTimed: 5, CheckpointsReq: 1, View: "pg_stat_bgwriter"},
+	}
+	const beforeExtendedFields = "c1740d8e7ed7b426eaf67594bab960f741c5cebf219a849dbc26472e652b8cb6"
+	if got := ComputeActivityContentHash(a); got != beforeExtendedFields {
+		t.Fatalf("checkpointer digest moved without the new fields:\n  got  %s\n  want %s", got, beforeExtendedFields)
+	}
 }
 
 func TestActivityContentHash_NilAndEmptyReplicationPeersHashIdentically(t *testing.T) {
@@ -421,6 +451,15 @@ func TestActivityContentHash_ReproducibleFromPayload(t *testing.T) {
 	readOK := true
 	resetAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	pid := int64(4242)
+	walWrite := int64(12)
+	walWriteTime := 1.5
+	trackWalIO := true
+	walSyncMethod := "fdatasync"
+	buffersBackend := int64(7)
+	ioReads := int64(3)
+	ioReadTime := 0.4
+	ioOpBytes := int64(8192)
+	trackIO := true
 	original := &ActivityStatsSnapshot{
 		SchemaRefHash: "sref",
 		Node:          NodeIdentity{Source: "primary"},
@@ -430,13 +469,40 @@ func TestActivityContentHash_ReproducibleFromPayload(t *testing.T) {
 			{SlotName: "s1", SlotType: "physical", Active: true},
 		},
 		ReplicationSlotsReadOK: &readOK,
-		Checkpointer:           &CheckpointerActivity{CheckpointsTimed: 5, CheckpointsReq: 1, View: "pg_stat_bgwriter"},
+		Checkpointer: &CheckpointerActivity{
+			CheckpointsTimed: 5, CheckpointsReq: 1, View: "pg_stat_bgwriter",
+			CheckpointWriteTime: &ioReadTime, CheckpointSyncTime: &ioReadTime,
+			BuffersCheckpoint: &buffersBackend, RestartpointsTimed: &buffersBackend,
+			RestartpointsReq: &buffersBackend, RestartpointsDone: &buffersBackend,
+			NumDone: &buffersBackend, SlruWritten: &buffersBackend,
+		},
 		XminHorizon: &XminHorizon{Holders: []XminHolder{{
 			Kind: "backend", Source: "backend_xmin", Xmin: 700, Age: 42,
 			PID: &pid, Database: "appdb", User: "app",
 			Application: "sidekiq", State: "idle in transaction", Type: "client backend",
 			Since: &resetAt,
 		}}},
+		Wal: &WalActivity{
+			WalRecords: 10, WalFPI: 2, WalBytes: 4096, WalBuffersFull: 1, StatsReset: &resetAt,
+			WalWrite: &walWrite, WalSync: &walWrite, WalWriteTime: &walWriteTime,
+			WalSyncTime: &walWriteTime, WalFPIBytes: &ioOpBytes,
+			TrackWalIOTiming: &trackWalIO, WalSyncMethod: &walSyncMethod,
+		},
+		Bgwriter: &BgwriterActivity{
+			BuffersClean: 8, MaxwrittenClean: 1, BuffersAlloc: 20, StatsReset: &resetAt,
+			BuffersBackend: &buffersBackend, BuffersBackendFsync: &buffersBackend,
+		},
+		Io: &IoActivity{
+			Rows: []IoActivityEntry{{
+				BackendType: "client backend", Object: "relation", Context: "normal",
+				Reads: &ioReads, ReadTime: &ioReadTime, Writes: &ioReads, WriteTime: &ioReadTime,
+				Writebacks: &ioReads, WritebackTime: &ioReadTime, Extends: &ioReads,
+				ExtendTime: &ioReadTime, OpBytes: &ioOpBytes, ReadBytes: &ioOpBytes,
+				WriteBytes: &ioOpBytes, ExtendBytes: &ioOpBytes, Hits: &ioReads,
+				Evictions: &ioReads, Reuses: &ioReads, Fsyncs: &ioReads, FsyncTime: &ioReadTime,
+			}},
+			StatsReset: &resetAt, TrackIOTiming: &trackIO,
+		},
 	}
 	want := ComputeActivityContentHash(original)
 
