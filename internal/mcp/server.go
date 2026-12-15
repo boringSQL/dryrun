@@ -156,6 +156,20 @@ func (s *Server) noSchemaMsg() string {
 	return msg
 }
 
+func (s *Server) noHistoryMsg(headline, withDB string) string {
+	msg := headline +
+		"\n\nTo get started (run in your project directory):\n" +
+		"- With database access: " + withDB + "\n" +
+		"- Without database access: pull snapshots captured by a teammate or CI with `dryrun snapshot pull` (or `dryrun snapshot pull --from-path <dir>`).\n\n" +
+		"Once snapshots are present, retry this tool — no MCP server restart needed. " +
+		"If your history lives outside this directory, set `DRYRUN_HISTORY_DB=/absolute/path/history.db` when starting `dryrun mcp-serve`. " +
+		"Run `dryrun snapshot list` to inspect stored captures."
+	if s.snapshotKey.ProjectID != "" {
+		msg += fmt.Sprintf(" (looked under project=%s database=%s)", s.snapshotKey.ProjectID, s.snapshotKey.DatabaseID)
+	}
+	return msg
+}
+
 func (s *Server) getSchema() (*schema.SchemaSnapshot, error) {
 	a, err := s.getAnnotated()
 	if err != nil {

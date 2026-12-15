@@ -32,11 +32,15 @@ func (s *Server) handleSnapshotDiff(ctx context.Context, req mcp.CallToolRequest
 }
 
 func (s *Server) runSnapshotDiff(ctx context.Context, opt snapdiff.Options, view string, limit, offset int) (*mcp.CallToolResult, error) {
-	s.mu.RLock()
-	hist, key := s.history, s.snapshotKey
-	s.mu.RUnlock()
+	hist, key := s.historyKey()
+	if hist == nil && s.reopenHistory() {
+		hist, key = s.historyKey()
+	}
 	if hist == nil || key.ProjectID == "" {
-		return errResult("no snapshot history available; capture with `dryrun init` or `dryrun snapshot capture` first"), nil
+		return errResult(s.noHistoryMsg(
+			"No snapshot history found for this project. `snapshot_diff` compares two captured snapshots.",
+			"run `dryrun init --db \"$DATABASE_URL\"` for the first capture, then `dryrun snapshot capture` later to record a second snapshot to diff against.",
+		)), nil
 	}
 	if note := s.historyNote(); note != nil {
 		return errResult(*note), nil

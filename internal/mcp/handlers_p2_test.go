@@ -57,16 +57,30 @@ func TestAdvise_MalformedSQLReturnsParseError(t *testing.T) {
 	}
 }
 
-// snapshot_diff in pure-offline mode (no history store) must surface a helpful
-// error instead of panicking — there are no snapshots to diff.
+// snapshot_diff in pure-offline mode (no history store) must surface an
+// actionable error instead of panicking — there are no snapshots to diff.
 func TestSnapshotDiff_NoHistory(t *testing.T) {
 	c := setupOfflineTest(t)
 	out := callTool(t, c, "snapshot_diff", map[string]any{})
 	if out == "" {
 		t.Fatal("empty result")
 	}
-	if !strings.Contains(out, "history") {
-		t.Errorf("expected guidance about missing history, got: %s", out)
+	for _, want := range []string{"No snapshot history found", "dryrun init --db", "dryrun snapshot capture", "dryrun snapshot pull", "no MCP server restart needed", "DRYRUN_HISTORY_DB", "dryrun snapshot list"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected guidance containing %q, got: %s", want, out)
+		}
+	}
+}
+
+// list_top_queries without a history store explains how to initialize or pull
+// history and notes the pg_stat_statements prerequisite.
+func TestListTopQueries_NoHistory(t *testing.T) {
+	c := setupOfflineTest(t)
+	out := callTool(t, c, "list_top_queries", map[string]any{})
+	for _, want := range []string{"No snapshot history found", "pg_stat_statements", "dryrun init --db", "dryrun snapshot capture", "dryrun snapshot pull", "no MCP server restart needed", "DRYRUN_HISTORY_DB", "dryrun snapshot list"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected guidance containing %q, got: %s", want, out)
+		}
 	}
 }
 

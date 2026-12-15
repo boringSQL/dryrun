@@ -28,11 +28,15 @@ func topLevelExecTime(e schema.QueryStatsEntry) float64 {
 
 // snapshot-to-store only; MCP has no live pg_stat_statements connection.
 func (s *Server) handleListTopQueries(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	s.mu.RLock()
-	hist, key := s.history, s.snapshotKey
-	s.mu.RUnlock()
+	hist, key := s.historyKey()
+	if hist == nil && s.reopenHistory() {
+		hist, key = s.historyKey()
+	}
 	if hist == nil || key.ProjectID == "" {
-		return errResult("no snapshot history available; capture with `dryrun snapshot capture --streams query` first"), nil
+		return errResult(s.noHistoryMsg(
+			"No snapshot history found for this project. `list_top_queries` reads captured `pg_stat_statements` data from local history.",
+			"run `dryrun init --db \"$DATABASE_URL\"` (captures schema, stats, and query stats when `pg_stat_statements` is enabled on the database), or `dryrun snapshot capture` if already initialized.",
+		)), nil
 	}
 	if note := s.historyNote(); note != nil {
 		return errResult(*note), nil
