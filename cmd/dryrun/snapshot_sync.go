@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/boringsql/dryrun/internal/history"
-	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 const (
@@ -374,13 +372,6 @@ func syncKeys(ctx context.Context, src, dst history.SnapshotStore, keys []histor
 				o.Query = c
 			}
 		}
-		// rows must exist at the destination first
-		if err := syncSummaries(ctx, src, dst, key, sel); err != nil {
-			if ctx.Err() != nil {
-				return out, ctx.Err()
-			}
-			slog.Warn("summary sync skipped", "project", key.ProjectID, "database", key.DatabaseID, "err", err)
-		}
 		out = append(out, o)
 	}
 	return out, nil
@@ -629,89 +620,6 @@ func syncKindList(ctx context.Context, src, dst history.SnapshotStore, key histo
 		counts.Copied++
 	}
 	return counts, nil
-}
-
-// syncSummaries carries the summary cache after the kind pass.
-func syncSummaries(ctx context.Context, src, dst history.SnapshotStore, key history.SnapshotKey, sel map[history.SnapshotKindTag][]history.SnapshotSummary) error {
-	selected := make(map[string]struct{})
-	for _, rows := range sel {
-		for _, row := range rows {
-			selected[rowSummaryKey(row)] = struct{}{}
-		}
-	}
-	if len(selected) == 0 {
-		return nil
-	}
-
-	var batch []*snapshot.StreamSummary
-	if local, push := src.(*history.Store); push {
-		// never write current summaries into a newer db
-		if err := historyUsable(local); err != nil {
-			return err
-		}
-		_, batch, err := computeSummaries(ctx, local, key, summarizeOptions{
-			Select: func(row history.SnapshotSummary) bool {
-				_, ok := selected[rowSummaryKey(row)]
-				return ok
-			},
-		}, io.Discard)
-		if err != nil {
-			return err
-		}
-		return dst.PutSummaries(ctx, key, dropBaselineless(batch))
-	}
-
-	list, err := src.ListSummaries(ctx, key, history.TimeRange{})
-	if err != nil {
-		return err
-	}
-	for _, ss := range list {
-		if _, ok := selected[summaryKey(ss.Kind, ss.Node, ss.ContentHash)]; ok && !baselineless(ss) {
-			batch = append(batch, ss)
-		}
-	}
-	// the stores dedupe equal version/source
-	if err := dst.PutSummaries(ctx, key, batch); err != nil {
-		return err
-	}
-
-	local, ok := dst.(*history.Store)
-	if !ok {
-		return nil
-	}
-	// never write current summaries into a newer db
-	if err := historyUsable(local); err != nil {
-		return err
-	}
-	existing, err := storedSummaries(ctx, local, key)
-	if err != nil {
-		return err
-	}
-	// A missing or baseline-less local body is recomputed; the local chain may
-	// hold a predecessor the publisher lacked.
-	_, _, err = computeSummaries(ctx, local, key, summarizeOptions{
-		Refresh: true,
-		Select: func(row history.SnapshotSummary) bool {
-			if row.Kind.Tag != history.KindPlanner && row.Kind.Tag != history.KindQuery {
-				return false
-			}
-			if _, ok := selected[rowSummaryKey(row)]; !ok {
-				return false
-			}
-			old := existing[rowSummaryKey(row)]
-			return old == nil || baselineless(old)
-		},
-	}, io.Discard)
-	return err
-}
-
-// A no-baseline body would clobber a real destination summary.
-func dropBaselineless(batch []*snapshot.StreamSummary) []*snapshot.StreamSummary {
-	return slices.DeleteFunc(batch, baselineless)
-}
-
-func baselineless(ss *snapshot.StreamSummary) bool {
-	return ss.Planner != nil && ss.Planner.NoBaseline || ss.Query != nil && ss.Query.NoBaseline
 }
 
 // schemaDepsRefresh reports whether the source has newer dependency metadata.

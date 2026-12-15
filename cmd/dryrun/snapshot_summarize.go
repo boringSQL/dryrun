@@ -24,8 +24,6 @@ type summarizeOptions struct {
 	HasKind bool
 	Node    string
 	Refresh bool
-	// extra filter; sync skips rows whose summary is already current
-	Select func(history.SnapshotSummary) bool
 }
 
 type summarizeCounts struct{ Computed, UpToDate int }
@@ -86,22 +84,18 @@ func snapshotSummarizeCmd(historyDB *string) *cobra.Command {
 }
 
 func runSummarize(ctx context.Context, store *history.Store, key history.SnapshotKey, opts summarizeOptions, progress io.Writer) (summarizeResult, error) {
-	res, _, err := computeSummaries(ctx, store, key, opts, progress)
-	return res, err
+	return computeSummaries(ctx, store, key, opts, progress)
 }
 
-// computeSummaries also returns the selected rows' summaries, so a caller need
-// not read them back.
-func computeSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey, opts summarizeOptions, progress io.Writer) (summarizeResult, []*snapshot.StreamSummary, error) {
+func computeSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey, opts summarizeOptions, progress io.Writer) (summarizeResult, error) {
 	var out summarizeResult
-	var passed []*snapshot.StreamSummary
 	chains, err := summarizeChains(ctx, store, key)
 	if err != nil {
-		return out, passed, err
+		return out, err
 	}
 	existing, err := storedSummaries(ctx, store, key)
 	if err != nil {
-		return out, passed, err
+		return out, err
 	}
 
 	fmt.Fprintf(progress, "Summarizing %s/%s:\n", key.ProjectID, key.DatabaseID)
@@ -125,9 +119,6 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 				continue
 			}
 			out[chain.kind.Tag].UpToDate++
-			if old != nil {
-				passed = append(passed, old)
-			}
 		}
 		if !anyWant {
 			continue
@@ -139,7 +130,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 		started := time.Now()
 		for i, row := range chain.rows {
 			if err := ctx.Err(); err != nil {
-				return out, passed, err
+				return out, err
 			}
 			if !want[i] && !(chain.needsBaseline && i+1 < len(want) && want[i+1]) {
 				continue
@@ -147,7 +138,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 			cur, err := summarizePayload(ctx, store, key, chain.kind, row)
 			if err != nil {
 				if ctx.Err() != nil {
-					return out, passed, ctx.Err()
+					return out, ctx.Err()
 				}
 				slog.Warn("could not load capture for summary", "kind", chain.kind.String(), "hash", row.ContentHash, "err", err)
 				// the last good payload stays the baseline: one unreadable
@@ -160,15 +151,14 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 				if i > 0 {
 					prevHash = chain.rows[i-1].ContentHash
 				}
-				ss, err := summarizeAndStore(ctx, store, key, chain.kind, row, prev, cur, prevHash)
+				_, err := summarizeAndStore(ctx, store, key, chain.kind, row, prev, cur, prevHash)
 				if err != nil {
 					if ctx.Err() != nil {
-						return out, passed, ctx.Err()
+						return out, ctx.Err()
 					}
 					slog.Warn("could not summarize capture", "kind", chain.kind.String(), "hash", row.ContentHash, "err", err)
 				} else {
 					counts.Computed++
-					passed = append(passed, ss)
 				}
 			}
 			prev = cur
@@ -179,7 +169,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 		}
 	}
 	out.print(progress)
-	return out, passed, nil
+	return out, nil
 }
 
 func summarizeChains(ctx context.Context, store *history.Store, key history.SnapshotKey) ([]summarizeChain, error) {
@@ -327,9 +317,6 @@ func summarizeRow(ctx context.Context, store *history.Store, key history.Snapsho
 }
 
 func (o summarizeOptions) selects(row history.SnapshotSummary) bool {
-	if o.Select != nil && !o.Select(row) {
-		return false
-	}
 	if o.Since != nil && row.Timestamp.Before(*o.Since) {
 		return false
 	}

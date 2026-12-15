@@ -3,10 +3,10 @@ package history
 import (
 	"reflect"
 	"testing"
-	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/boringsql/dryrun/internal/schema"
-	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
 // The bundle codec is the single chokepoint where a Bundle becomes bytes and
@@ -38,11 +38,6 @@ func fullBundle() *Bundle {
 		Query: map[string]*schema.QueryStatsSnapshot{
 			"primary": queryStatsFixture("schema-hash-abc123", "query-hash-primary", "primary"),
 			"replica": queryStatsFixture("schema-hash-abc123", "query-hash-replica", "replica"),
-		},
-		Summaries: []*snapshot.StreamSummary{
-			{Kind: "planner", SchemaRef: "schema-hash-abc123", ContentHash: "planner-hash-def456",
-				TakenAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
-				Version: snapshot.SummaryVersion, Planner: &snapshot.PlannerSummary{More: 2}},
 		},
 	}
 }
@@ -126,6 +121,35 @@ func TestBundleCodec_NilActivityNormalized(t *testing.T) {
 	if len(decoded.Activity) != 0 {
 		t.Errorf("decoded Activity should be empty, got %d entries", len(decoded.Activity))
 	}
+}
+
+// Old producers wrote a summaries field and newer ones may add fields this
+// binary does not know; both codecs must ignore them and keep known data.
+func TestBundleDecodeToleratesLegacySummaries(t *testing.T) {
+	raw := compressBundleJSON(t, []byte(`{"schema":{"content_hash":"legacy"},"summaries":[{"kind":"planner"}],"unknown_field":{"a":1}}`))
+
+	for name, decode := range map[string]func([]byte) (*Bundle, error){
+		"full": DecodeBundle,
+		"lean": decodeLeanBundle,
+	} {
+		b, err := decode(raw)
+		if err != nil {
+			t.Fatalf("%s decode: %v", name, err)
+		}
+		if b.Schema == nil || b.Schema.ContentHash != "legacy" {
+			t.Errorf("%s decode lost the known field: %+v", name, b.Schema)
+		}
+	}
+}
+
+func compressBundleJSON(t *testing.T, plain []byte) []byte {
+	t.Helper()
+	enc, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	return enc.EncodeAll(plain, nil)
 }
 
 // Garbage in must not look like success. DecodeBundle first runs the bytes
