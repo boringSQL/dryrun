@@ -323,6 +323,19 @@ func (a *AnnotatedSchema) HasIndexActivity() bool {
 	return false
 }
 
+// HasTableActivity: any node captured per-table activity.
+func (a *AnnotatedSchema) HasTableActivity() bool {
+	if a == nil || a.Merged == nil {
+		return false
+	}
+	for i := range a.Merged.Nodes {
+		if len(a.Merged.Nodes[i].Tables) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *AnnotatedSchema) ColumnStats(table QualifiedName, column string) *ColumnStats {
 	if e := a.ColumnStatsEntry(table, column); e != nil {
 		return &e.Stats

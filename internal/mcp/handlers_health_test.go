@@ -104,10 +104,6 @@ func TestHealthHandlers_OfflineSmoke(t *testing.T) {
 		}
 	})
 
-	t.Run("vacuum_health_nonexistent_table", func(t *testing.T) {
-		out := callTool(t, c, "detect", map[string]any{"kind": "vacuum_health", "table": "nonexistent_xyz"})
-		assertContains(t, out, "No vacuum health concerns")
-	})
 }
 
 // One flat entry per holder, tagged with the node it was captured on.
@@ -380,11 +376,53 @@ func TestCapStaleStats_NeverFloodDoesNotStarveStale(t *testing.T) {
 // friendly "No vacuum health concerns" message rather than an error or empty
 // payload.
 func TestVacuumHealth_SchemaFilter(t *testing.T) {
-	c := setupOfflineTest(t)
+	c := setupVacuumOfflineTest(t)
 	out := callTool(t, c, "detect", map[string]any{"kind": "vacuum_health", "schema": "nonexistent_schema_xyz"})
 	if !strings.Contains(out, "No vacuum health concerns") {
 		t.Errorf("expected empty vacuum health for unknown schema, got %s", out)
 	}
+}
+
+// On a schema-only snapshot every detector whose stream is absent must say
+// not_measured instead of reporting a clean bill of health.
+func TestDetect_SchemaOnlyReportsNotMeasured(t *testing.T) {
+	a := &schema.AnnotatedSchema{Schema: &schema.SchemaSnapshot{
+		PgVersion: "PostgreSQL 17.0", Database: "test", Timestamp: time.Now().UTC(),
+	}}
+	c := serveOffline(t, NewOfflineServerAnnotated(a, lint.DefaultConfig()))
+
+	unmeasured := []string{"stale_stats", "anomalies", "bloated_indexes", "bloated_tables", "vacuum_health"}
+	for _, kind := range unmeasured {
+		t.Run(kind, func(t *testing.T) {
+			out := callTool(t, c, "detect", map[string]any{"kind": kind})
+			assertContains(t, out, "not_measured")
+			for _, clean := range []string{"No stale statistics", "No anomalies", "No bloated", "No vacuum health concerns"} {
+				if strings.Contains(out, clean) {
+					t.Errorf("kind=%s claimed %q: %s", kind, clean, out)
+				}
+			}
+		})
+	}
+
+	t.Run("kind_all_blocks", func(t *testing.T) {
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(callTool(t, c, "detect", nil)), &decoded); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		for _, kind := range unmeasured {
+			block, ok := decoded[kind].(map[string]any)
+			if !ok {
+				t.Fatalf("missing %s block: %v", kind, decoded[kind])
+			}
+			if block["not_measured"] != true {
+				t.Errorf("%s block: want not_measured=true, got %v", kind, block["not_measured"])
+			}
+			note, _ := block["note"].(string)
+			if !strings.Contains(note, "not_measured") {
+				t.Errorf("%s block note does not explain the silence: %q", kind, note)
+			}
+		}
+	})
 }
 
 // Sanity check that detect tolerates a table filter matching nothing without

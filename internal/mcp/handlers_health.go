@@ -13,6 +13,15 @@ import (
 	"github.com/boringsql/dryrun/pkg/vacuum"
 )
 
+const (
+	notMeasuredXminNote  = "not_measured: this snapshot has no xmin horizon capture; take a capture from a live database."
+	notMeasuredIndexNote = "not_measured: this snapshot has no per-index activity (idx_scan), so no index can be called unused. Take a snapshot from a live database to record it."
+)
+
+func notMeasuredNote(kind, stream string) string {
+	return fmt.Sprintf("not_measured: %s needs %s, which this snapshot does not carry; take a capture from a live database to record it.", kind, stream)
+}
+
 func (s *Server) handleDetect(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	kind := argOr(req, "kind", "all")
 	if kind == "all" && offsetArg(req) > 0 {
@@ -118,6 +127,23 @@ func (s *Server) handleDetectAll(_ context.Context, req mcp.CallToolRequest) (*m
 		"bloated_tables":  entryBlock(bloatTableEntries, max),
 		"vacuum_health":   entryBlock(vacuumEntries, max),
 	}
+	missing := map[string]string{}
+	if !a.HasTableActivity() {
+		missing["stale_stats"] = notMeasuredNote("stale_stats", "table activity (pg_stat_user_tables)")
+		missing["anomalies"] = notMeasuredNote("anomalies", "table activity (pg_stat_user_tables)")
+	}
+	if a.Planner == nil {
+		missing["bloated_indexes"] = notMeasuredNote("bloated_indexes", "planner stats (index sizing)")
+		missing["bloated_tables"] = notMeasuredNote("bloated_tables", "planner stats (table sizing and bloat)")
+	}
+	if len(vacuumEntries) == 0 {
+		if note := vacuumNotMeasuredNote(a); note != "" {
+			missing["vacuum_health"] = note
+		}
+	}
+	for kind, note := range missing {
+		markNotMeasured(wrapper[kind].(map[string]any), note)
+	}
 
 	hint := ""
 	switch {
@@ -164,6 +190,9 @@ func (s *Server) handleDetectStaleStats(_ context.Context, req mcp.CallToolReque
 	schemaF, tableF, filterNote := resolveTableFilter(a.Schema, schemaF, tableF)
 	entries := filterByQual(schema.DetectStaleStats(a, int64(7)), schemaF, tableF, staleKey)
 	if len(entries) == 0 {
+		if !a.HasTableActivity() {
+			return s.emptyKindResult("stale_stats", notMeasuredNote("stale_stats", "table activity (pg_stat_user_tables)"), filterNote), nil
+		}
 		return s.emptyKindResult("stale_stats", "No stale statistics detected.", filterNote), nil
 	}
 
@@ -250,9 +279,8 @@ func (s *Server) handleDetectAnomalies(_ context.Context, req mcp.CallToolReques
 	tableF := getArg(req, "table")
 	schemaF, tableF, filterNote := resolveTableFilter(a.Schema, schemaF, tableF)
 
-	// no node stats is the bigger reason, but a bad filter is still worth saying
-	if a.Merged == nil {
-		return s.emptyKindResult("anomalies", "No node statistics available for anomaly detection.", filterNote), nil
+	if !a.HasTableActivity() {
+		return s.emptyKindResult("anomalies", notMeasuredNote("anomalies", "table activity (pg_stat_user_tables)"), filterNote), nil
 	}
 
 	rawAnomalies, anomalyNote := buildAnomalies(a)
@@ -277,6 +305,9 @@ func (s *Server) handleDetectBloatedIndexes(_ context.Context, req mcp.CallToolR
 	threshold := getFloatArg(req, "threshold", 4.0)
 	entries := filterByQual(schema.DetectBloatedIndexes(a, threshold), schemaF, tableF, bloatKey)
 	if len(entries) == 0 {
+		if a.Planner == nil {
+			return s.emptyKindResult("bloated_indexes", notMeasuredNote("bloated_indexes", "planner stats (index sizing)"), filterNote), nil
+		}
 		return s.emptyKindResult("bloated_indexes", "No bloated indexes detected.", filterNote), nil
 	}
 	return cappedKindResult(s, "bloated_indexes", entries, limitArg(req), offsetArg(req), schemaF, tableF), nil
@@ -294,6 +325,9 @@ func (s *Server) handleDetectBloatedTables(_ context.Context, req mcp.CallToolRe
 	threshold := getFloatArg(req, "threshold", 4.0)
 	entries := filterByQual(schema.DetectBloatedTables(a, threshold), schemaF, tableF, bloatTableKey)
 	if len(entries) == 0 {
+		if a.Planner == nil {
+			return s.emptyKindResult("bloated_tables", notMeasuredNote("bloated_tables", "planner stats (table sizing and bloat)"), filterNote), nil
+		}
 		return s.emptyKindResult("bloated_tables", "No bloated tables detected.", filterNote), nil
 	}
 	return cappedKindResult(s, "bloated_tables", entries, limitArg(req), offsetArg(req), schemaF, tableF), nil
@@ -350,13 +384,14 @@ func (s *Server) handleDetectVacuumHealth(_ context.Context, req mcp.CallToolReq
 	schemaF, tableF, filterNote := resolveTableFilter(a.Schema, schemaF, tableF)
 	entries := withFindings(filterByQual(vacuum.AnalyzeVacuumHealth(a), schemaF, tableF, vacuumKey))
 	if len(entries) == 0 {
+		if note := vacuumNotMeasuredNote(a); note != "" {
+			return s.emptyKindResult("vacuum_health", note, filterNote), nil
+		}
 		return s.emptyKindResult("vacuum_health", "No vacuum health concerns found.", filterNote), nil
 	}
 	return cappedKindResult(s, "vacuum_health", entries, limitArg(req), offsetArg(req), schemaF, tableF,
 		xminHolderHint(entries)), nil
 }
-
-const notMeasuredXminNote = "not_measured: this snapshot has no xmin horizon capture; take a capture from a live database."
 
 // xmin_horizon is cluster state, not a table finding: one flat entry per holder,
 // tagged with its node. Not part of kind=all, which reports offenders only.
@@ -404,13 +439,25 @@ func xminHolderHint(entries []vacuum.VacuumHealth) string {
 	return ""
 }
 
-const notMeasuredIndexNote = "not_measured: this snapshot has no per-index activity (idx_scan), so no index can be called unused. Take a snapshot from a live database to record it."
-
 func unusedBlock(a *schema.AnnotatedSchema, entries []schema.UnusedIndexEntry, max int) map[string]any {
 	block := entryBlock(entries, max)
 	if !a.HasIndexActivity() {
-		block["not_measured"] = true
-		block["note"] = notMeasuredIndexNote
+		markNotMeasured(block, notMeasuredIndexNote)
 	}
 	return block
+}
+
+func markNotMeasured(block map[string]any, note string) {
+	block["not_measured"] = true
+	block["note"] = note
+}
+
+func vacuumNotMeasuredNote(a *schema.AnnotatedSchema) string {
+	if a.Planner == nil {
+		return notMeasuredNote("vacuum_health", "planner stats (table sizing)")
+	}
+	if !a.HasTableActivity() {
+		return notMeasuredNote("vacuum_health", "table activity (dead tuples, vacuum times)")
+	}
+	return ""
 }
