@@ -119,16 +119,11 @@ func TestSummarizePlannerChain(t *testing.T) {
 		t.Errorf("report = %q", report.String())
 	}
 
-	// a second run changes nothing; --refresh recomputes
+	// a second run changes nothing
 	res, err = runSummarize(context.Background(), store, k, summarizeOptions{}, io.Discard)
 	must(t, err)
 	if got := res[history.KindPlanner]; got.Computed != 0 || got.UpToDate != 2 {
 		t.Errorf("rerun counts = %+v, want both up to date", got)
-	}
-	res, err = runSummarize(context.Background(), store, k, summarizeOptions{Refresh: true}, io.Discard)
-	must(t, err)
-	if got := res[history.KindPlanner]; got.Computed != 2 {
-		t.Errorf("--refresh counts = %+v, want both recomputed", got)
 	}
 }
 
@@ -456,25 +451,25 @@ func TestNeedsSummary(t *testing.T) {
 	current := func() *snapshot.StreamSummary {
 		return &snapshot.StreamSummary{TakenAt: t1, SourceAt: t1, Version: snapshot.SummaryVersion}
 	}
-	if needsSummary(row, current(), "", false) {
+	if needsSummary(row, current(), "") {
 		t.Error("a summary of the same row and payload is not current")
 	}
 	refreshed := row
 	refreshed.PayloadTimestamp = t1.Add(time.Hour)
-	if !needsSummary(refreshed, current(), "", false) {
+	if !needsSummary(refreshed, current(), "") {
 		t.Error("a refreshed payload must be recomputed")
 	}
 	moved, stale, future := current(), current(), current()
 	moved.TakenAt = t1.Add(-time.Hour)
 	stale.SourceAt = t1.Add(-time.Hour)
 	future.Version = snapshot.SummaryVersion + 1
-	if !needsSummary(row, moved, "", false) {
+	if !needsSummary(row, moved, "") {
 		t.Error("a summary of a moved canonical row is not current")
 	}
-	if !needsSummary(row, stale, "", false) {
+	if !needsSummary(row, stale, "") {
 		t.Error("a summary of an older payload is not current")
 	}
-	if needsSummary(row, future, "", true) {
+	if needsSummary(row, future, "") {
 		t.Error("a newer version must be left alone")
 	}
 }

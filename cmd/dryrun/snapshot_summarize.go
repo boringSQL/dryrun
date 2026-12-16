@@ -24,7 +24,6 @@ type (
 		Kind       history.SnapshotKindTag
 		HasKind    bool
 		Node       string
-		Refresh    bool
 		Rows       map[summarizeRowRef]bool // exact visible rows; nil uses the filters
 		BestEffort bool                     // read paths continue in memory when writes fail
 	}
@@ -54,16 +53,13 @@ type (
 )
 
 func snapshotSummarizeCmd(historyDB *string) *cobra.Command {
-	var (
-		since, kind, node string
-		refresh           bool
-	)
+	var since, kind, node string
 	cmd := &cobra.Command{
 		Use:   "summarize",
 		Short: "Compute stream summaries for stored captures",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			opts := summarizeOptions{Node: node, Refresh: refresh}
+			opts := summarizeOptions{Node: node}
 			if since != "" {
 				from, err := parseSince(since)
 				if err != nil {
@@ -91,8 +87,6 @@ func snapshotSummarizeCmd(historyDB *string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "", "only summarize captures newer than a duration (7d, 2w, 24h) or UTC date (2006-01-02)")
-	cmd.Flags().BoolVar(&refresh, "refresh", false, "recompute summaries, including older versions")
-	_ = cmd.Flags().MarkDeprecated("refresh", "summaries now refresh on their own")
 	cmd.Flags().StringVar(&kind, "kind", "", "only summarize one stream (schema|planner|activity|query)")
 	cmd.Flags().StringVar(&node, "node", "", "only summarize captures from one node label")
 	return cmd
@@ -163,7 +157,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 				prevHash = chain.rows[i-1].ContentHash
 			}
 
-			current := !needsSummary(row, old, prevHash, opts.Refresh)
+			current := !needsSummary(row, old, prevHash)
 			if current && chain.kind.Tag == history.KindQuery && old.Version == snapshot.SummaryVersion {
 				expected := ""
 				if i > 0 {
@@ -334,7 +328,7 @@ func storedSummaries(ctx context.Context, store *history.Store, key history.Snap
 
 // needsSummary reports whether the stored summary no longer describes the row.
 // Payload time is on the row, so this never decodes.
-func needsSummary(row history.SnapshotSummary, old *snapshot.StreamSummary, prevHash string, refresh bool) bool {
+func needsSummary(row history.SnapshotSummary, old *snapshot.StreamSummary, prevHash string) bool {
 	if old == nil {
 		return true
 	}
@@ -342,7 +336,7 @@ func needsSummary(row history.SnapshotSummary, old *snapshot.StreamSummary, prev
 	if old.Version > snapshot.SummaryVersion {
 		return false
 	}
-	if old.Version < snapshot.SummaryVersion || refresh {
+	if old.Version < snapshot.SummaryVersion {
 		return true
 	}
 	// a capture inserted or removed before this row changes what it was diffed
