@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +119,31 @@ func TestListJSONCarriesKind(t *testing.T) {
 				t.Errorf("json %s lost the node label", got)
 			}
 		})
+	}
+}
+
+func TestListRowsComputesVisibleOnly(t *testing.T) {
+	ctx := context.Background()
+	store := openSQLite(t)
+	k := syncKey("acme", "primary")
+	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	putCaptures(t, store, k, planners(t1, "pl-1", "pl-2", "pl-3")...)
+
+	rows, err := listRows(ctx, store, k, "", "planner", history.TimeRange{}, 1, io.Discard)
+	must(t, err)
+	if len(rows) != 1 || rows[0].ContentHash != "pl-3" || rows[0].Summary == nil {
+		t.Fatalf("rows = %+v, want summarized pl-3", rows)
+	}
+	if rows[0].Summary.Planner == nil || rows[0].Summary.Planner.FromHash != "pl-2" {
+		t.Errorf("summary = %+v, want pl-2 as baseline", rows[0].Summary)
+	}
+	if summaryOf(t, store, k, history.KindPlanner, "", "pl-2") != nil {
+		t.Error("a hidden row was summarized")
+	}
+	stored, err := store.ListSummaries(ctx, k, history.TimeRange{})
+	must(t, err)
+	if len(stored) != 1 {
+		t.Errorf("stored %d summaries, want only visible pl-3", len(stored))
 	}
 }
 

@@ -55,7 +55,6 @@ func renderLog(w io.Writer, lg schemaLog, view logView) {
 		renderCaptures(w, lg.Orphans)
 	}
 	renderOlder(w, lg.Older)
-	renderSummaryTrailer(w, lg)
 }
 
 func renderVersion(w io.Writer, v schemaVersion, view logView) {
@@ -380,12 +379,6 @@ func summaryDur(ms float64) string {
 		return fmt.Sprintf("%dm", d/time.Minute)
 	}
 	return fmt.Sprintf("%dh%02dm", d/time.Hour, (d%time.Hour)/time.Minute)
-}
-
-func renderSummaryTrailer(w io.Writer, lg schemaLog) {
-	if lg.SummaryCount == 0 {
-		fmt.Fprintln(w, "\nrun dryrun snapshot summarize to annotate captures")
-	}
 }
 
 func renderOneline(w io.Writer, lg schemaLog) {

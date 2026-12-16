@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -287,7 +288,7 @@ func TestSummarizeCorruptPayload(t *testing.T) {
 
 func TestSummarizeCancellation(t *testing.T) {
 	store, k, t1 := newSummarizeFixture(t)
-	putCaptures(t, store, k, planners(t1, "pl-1", "pl-2")...)
+	putCaptures(t, store, k, planners(t1, "pl-1", "pl-2", "pl-3", "pl-4", "pl-5", "pl-6")...)
 
 	// cancelling on the first write stops the run instead of warning through it
 	logs := captureWarnings(t)
@@ -301,6 +302,130 @@ func TestSummarizeCancellation(t *testing.T) {
 	must(t, err)
 	if len(list) != 0 || logs.Len() != 0 {
 		t.Errorf("cancelled run wrote %d summaries and logged %q", len(list), logs.String())
+	}
+}
+
+func TestEnsureSummariesDropsStaleOnRecomputeFailure(t *testing.T) {
+	store, raw, k, t1 := openCorruptible(t)
+	putCaptures(t, store, k, planners(t1, "pl-1", "pl-2")...)
+	_, err := raw.Exec(`UPDATE planner_stats SET payload_json = '{' WHERE content_hash = 'pl-2'`)
+	must(t, err)
+	stale := &snapshot.StreamSummary{
+		Kind: "planner", ContentHash: "pl-2", TakenAt: t1.Add(time.Hour), SourceAt: t1.Add(time.Hour),
+		Version: 1, Planner: &snapshot.PlannerSummary{NoBaseline: true},
+	}
+	must(t, store.PutSummaries(context.Background(), k, []*snapshot.StreamSummary{stale}))
+	rows, err := store.List(context.Background(), k, history.PlannerKind(), history.TimeRange{})
+	must(t, err)
+	_ = captureWarnings(t)
+	sums, err := ensureSummaries(context.Background(), store, k, rows, io.Discard)
+	must(t, err)
+	if _, ok := sums[summaryKey("planner", "", "pl-2")]; ok {
+		t.Error("failed recomputation returned the stale summary")
+	}
+}
+
+func TestSummariesCacheReadFailure(t *testing.T) {
+	ctx := context.Background()
+	store, raw, k, t1 := openCorruptible(t)
+	putCaptures(t, store, k, planners(t1, "pl-1")...)
+	_, err := raw.Exec("DROP TABLE stream_summaries")
+	must(t, err)
+	if _, err := runSummarize(ctx, store, k, summarizeOptions{}, io.Discard); err == nil {
+		t.Error("prewarm hid a summary cache read error")
+	}
+	rows, err := store.List(ctx, k, history.PlannerKind(), history.TimeRange{})
+	must(t, err)
+	_ = captureWarnings(t)
+	sums, err := ensureSummaries(ctx, store, k, rows, io.Discard)
+	must(t, err)
+	if len(sums) != 1 {
+		t.Fatalf("got %d in-memory summaries, want 1", len(sums))
+	}
+}
+
+func TestEnsureSummariesReadOnlyFallback(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "history.db")
+	store, err := history.Open(path)
+	must(t, err)
+	k := syncKey("acme", "primary")
+	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	putCaptures(t, store, k, planners(t1, "pl-1", "pl-2")...)
+	store.Close()
+	raw, err := sql.Open("sqlite", path)
+	must(t, err)
+	if _, err := raw.Exec("PRAGMA journal_mode = DELETE"); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+
+	ro, err := history.Open(path)
+	must(t, err)
+	defer ro.Close()
+	rows, err := ro.List(ctx, k, history.PlannerKind(), history.TimeRange{})
+	must(t, err)
+	logs := captureWarnings(t)
+	sums, err := ensureSummaries(ctx, ro, k, rows, io.Discard)
+	must(t, err)
+	if len(sums) != len(rows) {
+		t.Fatalf("got %d summaries, want %d in memory", len(sums), len(rows))
+	}
+	if got := strings.Count(logs.String(), "could not save summaries"); got != 1 {
+		t.Errorf("save warning printed %d times, want once: %q", got, logs.String())
+	}
+	stored, err := ro.ListSummaries(ctx, k, history.TimeRange{})
+	must(t, err)
+	if len(stored) != 0 {
+		t.Errorf("read-only store persisted %d summaries", len(stored))
+	}
+	if _, err := runSummarize(ctx, ro, k, summarizeOptions{}, io.Discard); err == nil {
+		t.Error("prewarm succeeded on a read-only store")
+	}
+}
+
+func TestEnsureSummariesNewerStoreComputesInMemory(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "history.db")
+	store, err := history.Open(path)
+	must(t, err)
+	k := syncKey("acme", "primary")
+	t1 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	putCaptures(t, store, k, planners(t1, "pl-1")...)
+	store.Close()
+	raw, err := sql.Open("sqlite", path)
+	must(t, err)
+	if _, err := raw.Exec("PRAGMA user_version = 999"); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	newer, err := history.Open(path)
+	must(t, err)
+	defer newer.Close()
+	if newer.Compat() != history.CompatNewer {
+		t.Fatalf("compat = %v, want newer", newer.Compat())
+	}
+	rows, err := newer.List(ctx, k, history.PlannerKind(), history.TimeRange{})
+	must(t, err)
+	sums, err := ensureSummaries(ctx, newer, k, rows, io.Discard)
+	must(t, err)
+	if len(sums) != 1 {
+		t.Fatalf("got %d summaries, want 1 in memory", len(sums))
+	}
+	stored, err := newer.ListSummaries(ctx, k, history.TimeRange{})
+	must(t, err)
+	if len(stored) != 0 {
+		t.Errorf("newer store persisted %d summaries", len(stored))
 	}
 }
 

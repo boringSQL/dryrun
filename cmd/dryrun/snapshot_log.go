@@ -3,7 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
-	"log/slog"
+	"io"
 	"slices"
 	"time"
 
@@ -43,29 +43,28 @@ type (
 	}
 
 	schemaLog struct {
-		Versions     []schemaVersion
-		Orphans      []capture // stats whose schema is not in the store
-		Older        int
-		SummaryCount int // loaded summaries; an unreadable cache counts as empty
+		Versions []schemaVersion
+		Orphans  []capture // stats whose schema is not in the store
+		Older    int
 	}
 
 	logFilter struct {
-		Since *time.Time
-		Kind  string
-		Node  string
-		Limit int
-		Table string
+		Since         *time.Time
+		Kind          string
+		Node          string
+		Limit         int
+		Table         string
+		SkipSummaries bool // --oneline renders schema deltas only
 	}
 )
 
 // An unmatched --node/--kind returns an empty log so the caller prints "matched
 // nothing" rather than a log of empty versions.
-func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey, f logFilter) (schemaLog, error) {
+func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey, f logFilter, progress io.Writer) (schemaLog, error) {
 	rows, err := store.ListSchema(ctx, key, history.TimeRange{})
 	if err != nil {
 		return schemaLog{}, err
 	}
-	sums := loadSummaries(ctx, store, key)
 
 	var stats []history.SnapshotSummary
 	if f.Kind != "schema" {
@@ -93,13 +92,11 @@ func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 
 	perVersion, orphans := assignVersions(rows, stats)
 	var lg schemaLog
-	lg.SummaryCount = len(sums)
 	for i, row := range rows {
-		caps := clusterCaptures(perVersion[i], sums)
-		if f.Since != nil && row.Timestamp.Before(*f.Since) && len(caps) == 0 {
+		if f.Since != nil && row.Timestamp.Before(*f.Since) && len(perVersion[i]) == 0 {
 			continue
 		}
-		v := schemaVersion{Row: row, Ref: i, Oldest: i == len(rows)-1, Captures: caps,
+		v := schemaVersion{Row: row, Ref: i, Oldest: i == len(rows)-1,
 			Context: f.Since != nil && row.Timestamp.Before(*f.Since)}
 		if i > 0 {
 			v.Lived = rows[i-1].Timestamp.Sub(row.Timestamp)
@@ -116,7 +113,23 @@ func buildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 		lg.Older = len(lg.Versions) - f.Limit
 		lg.Versions = lg.Versions[:f.Limit]
 	}
-	lg.Orphans = clusterCaptures(orphans, sums)
+	if !f.SkipSummaries {
+		var visible []history.SnapshotSummary
+		for _, v := range lg.Versions {
+			visible = append(visible, perVersion[v.Ref]...)
+		}
+		visible = append(visible, orphans...)
+		sums, err := ensureSummaries(ctx, store, key, visible, progress)
+		if err != nil {
+			return schemaLog{}, err
+		}
+		for i := range lg.Versions {
+			lg.Versions[i].Captures = clusterCaptures(perVersion[lg.Versions[i].Ref], sums)
+		}
+		lg.Orphans = clusterCaptures(orphans, sums)
+	} else {
+		lg.Orphans = make([]capture, len(orphans))
+	}
 
 	if f.Table == "" {
 		diffVersions(ctx, store, key, rows, lg.Versions)
@@ -232,13 +245,4 @@ func summaryFor(sums map[string]*snapshot.StreamSummary, row history.SnapshotSum
 		return nil
 	}
 	return ss
-}
-
-// loadSummaries treats an unreadable cache as empty; the listing still works.
-func loadSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey) map[string]*snapshot.StreamSummary {
-	sums, err := storedSummaries(ctx, store, key)
-	if err != nil {
-		slog.Warn("could not load summaries", "project", key.ProjectID, "database", key.DatabaseID, "err", err)
-	}
-	return sums
 }

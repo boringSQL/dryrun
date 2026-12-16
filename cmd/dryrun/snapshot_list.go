@@ -66,11 +66,11 @@ func snapshotListCmd(historyDB *string) *cobra.Command {
 				return nil
 			}
 			if jsonOut {
-				return listJSON(cmd.Context(), store, key, node, kind, rng, limit, prettyOut)
+				return listJSON(cmd.Context(), store, key, node, kind, rng, limit, prettyOut, cmd.ErrOrStderr())
 			}
 
 			limit = logLimit(limit, cmd.Flags().Changed("limit"), patch)
-			lg, err := buildLog(cmd.Context(), store, key, logFilter{Since: rng.From, Kind: kind, Node: node, Limit: limit, Table: table})
+			lg, err := buildLog(cmd.Context(), store, key, logFilter{Since: rng.From, Kind: kind, Node: node, Limit: limit, Table: table, SkipSummaries: oneline}, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -114,12 +114,20 @@ func logLimit(limit int, set, patch bool) int {
 	return defaultLogLimit
 }
 
-func listJSON(ctx context.Context, store *history.Store, key history.SnapshotKey, node, kind string, rng history.TimeRange, limit int, pretty bool) error {
-	kinds, err := store.ListKinds(ctx, key)
+func listJSON(ctx context.Context, store *history.Store, key history.SnapshotKey, node, kind string, rng history.TimeRange, limit int, pretty bool, progress io.Writer) error {
+	rows, err := listRows(ctx, store, key, node, kind, rng, limit, progress)
 	if err != nil {
 		return err
 	}
-	sums := loadSummaries(ctx, store, key)
+	fmt.Println(string(marshalJSON(rows, pretty)))
+	return nil
+}
+
+func listRows(ctx context.Context, store *history.Store, key history.SnapshotKey, node, kind string, rng history.TimeRange, limit int, progress io.Writer) ([]listRow, error) {
+	kinds, err := store.ListKinds(ctx, key)
+	if err != nil {
+		return nil, err
+	}
 	var summaries []history.SnapshotSummary
 	for _, k := range kinds {
 		if !kindMatches(k, kind, node) {
@@ -127,7 +135,7 @@ func listJSON(ctx context.Context, store *history.Store, key history.SnapshotKey
 		}
 		list, err := store.List(ctx, key, k, rng)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for i := range list {
 			list[i].Kind = k
@@ -135,12 +143,15 @@ func listJSON(ctx context.Context, store *history.Store, key history.SnapshotKey
 		summaries = append(summaries, list...)
 	}
 	shown, _ := sortAndLimit(summaries, limit)
+	sums, err := ensureSummaries(ctx, store, key, shown, progress)
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]listRow, len(shown))
 	for i, row := range shown {
 		rows[i] = listRow{SnapshotSummary: row, Summary: summaryFor(sums, row)}
 	}
-	fmt.Println(string(marshalJSON(rows, pretty)))
-	return nil
+	return rows, nil
 }
 
 // Newest first. Timestamps are second-resolution and `capture --all` writes a

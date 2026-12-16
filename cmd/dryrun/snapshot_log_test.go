@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -341,36 +342,66 @@ func TestBuildLogSummaryWiring(t *testing.T) {
 	putCaptures(t, store, k,
 		history.WrapSchema(syncTestSchema("sh-1", "appdb", logT0)),
 		history.WrapQueryStats(syncTestQueryStats("sh-1", "q-1", "primary", logT0)))
-	if err := store.PutSummaries(ctx, k, []*snapshot.StreamSummary{{
-		Kind: "query", Node: "primary", SchemaRef: "sh-1", ContentHash: "q-1",
-		TakenAt: logT0, Version: snapshot.SummaryVersion,
-		Query: &snapshot.QuerySummary{New: 2, TimeDeltaMs: 1500},
-	}}); err != nil {
-		t.Fatal(err)
-	}
 
-	lg, err := buildLog(ctx, store, k, logFilter{})
+	var progress bytes.Buffer
+	lg, err := buildLog(ctx, store, k, logFilter{}, &progress)
 	must(t, err)
-	if lg.SummaryCount != 1 {
-		t.Errorf("summary count = %d, want 1", lg.SummaryCount)
+	if progress.Len() != 0 {
+		t.Errorf("single summary progress = %q, want silent", progress.String())
 	}
 	var buf bytes.Buffer
 	renderLog(&buf, lg, logView{Captures: true})
-	if !strings.Contains(buf.String(), "              query +2 1.5s\n") {
-		t.Errorf("log has no summary line:\n%s", buf.String())
+	if !strings.Contains(buf.String(), "              query no baseline\n") {
+		t.Errorf("log has no computed summary line:\n%s", buf.String())
 	}
 	if strings.Contains(buf.String(), "run dryrun snapshot summarize") {
-		t.Error("trailer printed with a loaded summary")
+		t.Error("removed summary hint was printed")
 	}
+	if got := summaryOf(t, store, k, history.KindQuery, "primary", "q-1"); got == nil {
+		t.Error("computed summary was not cached")
+	}
+}
 
-	empty := syncKey("acme", "other")
-	putCaptures(t, store, empty, history.WrapSchema(syncTestSchema("sh-2", "appdb", logT0)))
-	lg, err = buildLog(ctx, store, empty, logFilter{})
+func TestBuildLogLimitSummarizesVisibleOnly(t *testing.T) {
+	ctx := context.Background()
+	store := openSQLite(t)
+	k := syncKey("acme", "primary")
+	putCaptures(t, store, k,
+		history.WrapSchema(syncTestSchema("sh-0", "appdb", logT0)),
+		history.WrapQueryStats(syncTestQueryStats("sh-0", "q-0", "primary", logT0)),
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", logT0.Add(2*time.Hour))),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "q-1", "primary", logT0.Add(2*time.Hour))))
+
+	lg, err := buildLog(ctx, store, k, logFilter{Limit: 1}, io.Discard)
 	must(t, err)
-	buf.Reset()
-	renderLog(&buf, lg, logView{Captures: true})
-	if got := strings.Count(buf.String(), "run dryrun snapshot summarize to annotate captures"); got != 1 {
-		t.Errorf("trailer printed %d times, want 1:\n%s", got, buf.String())
+	if len(lg.Versions) != 1 || lg.Versions[0].Row.ContentHash != "sh-1" {
+		t.Fatalf("versions = %+v, want only sh-1", lg.Versions)
+	}
+	if summaryOf(t, store, k, history.KindQuery, "primary", "q-0") != nil {
+		t.Error("a hidden version's capture was summarized")
+	}
+	if got := summaryOf(t, store, k, history.KindQuery, "primary", "q-1"); got == nil || got.BaselineHash != "q-0" {
+		t.Errorf("q-1 = %+v, want baseline q-0", got)
+	}
+}
+
+func TestBuildLogOnelineSkipsSummaries(t *testing.T) {
+	ctx := context.Background()
+	store := openSQLite(t)
+	k := syncKey("acme", "primary")
+	putCaptures(t, store, k,
+		history.WrapSchema(syncTestSchema("sh-1", "appdb", logT0)),
+		history.WrapQueryStats(syncTestQueryStats("sh-1", "q-1", "primary", logT0)))
+
+	lg, err := buildLog(ctx, store, k, logFilter{SkipSummaries: true}, io.Discard)
+	must(t, err)
+	if len(lg.Versions) != 1 {
+		t.Fatalf("versions = %d, want 1", len(lg.Versions))
+	}
+	var buf bytes.Buffer
+	renderOneline(&buf, lg)
+	if summaryOf(t, store, k, history.KindQuery, "primary", "q-1") != nil {
+		t.Error("--oneline persisted a capture summary")
 	}
 }
 
@@ -415,7 +446,7 @@ func TestBuildLogSinceContext(t *testing.T) {
 		history.WrapQueryStats(syncTestQueryStats("sh-1", "q-1", "primary", logT0.Add(80*time.Hour))))
 
 	since := logT0.Add(24 * time.Hour)
-	lg, err := buildLog(ctx, store, k, logFilter{Since: &since})
+	lg, err := buildLog(ctx, store, k, logFilter{Since: &since}, io.Discard)
 	must(t, err)
 	if len(lg.Versions) != 2 {
 		t.Fatalf("versions = %d, want sh-2 plus context sh-1: %+v", len(lg.Versions), lg.Versions)
