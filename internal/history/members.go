@@ -50,7 +50,7 @@ func (s *Store) MemberBaseline(ctx context.Context, key SnapshotKey, kind Snapsh
 		return StoredSnapshot{}, false, fmt.Errorf("%s is not a per-node stream", kind)
 	}
 
-	id, found, err := s.memberBaselineID(ctx, key, table, kind.NodeLabel, started, before, notAfter)
+	id, _, found, err := s.memberBaselineRef(ctx, key, table, kind.NodeLabel, started, before, notAfter)
 	if err != nil || !found {
 		return StoredSnapshot{}, false, err
 	}
@@ -78,9 +78,69 @@ func (s *Store) MemberBaseline(ctx context.Context, key SnapshotKey, kind Snapsh
 	return WrapQueryStats(&q), true, nil
 }
 
+// QueryBaselineHash resolves PairBaseline's baseline without decoding payloads.
+func (s *Store) QueryBaselineHash(ctx context.Context, key SnapshotKey, label string, from, to SnapshotSummary) (string, error) {
+	toStart, err := s.queryPostmasterStart(ctx, key, to.ID)
+	if err != nil {
+		return "", err
+	}
+	if toStart == nil {
+		return from.ContentHash, nil
+	}
+	fromStart, err := s.queryPostmasterStart(ctx, key, from.ID)
+	if err != nil {
+		return "", err
+	}
+	if fromStart != nil && fromStart.Equal(*toStart) {
+		return from.ContentHash, nil
+	}
+	upTo := to.Timestamp
+	if from.Timestamp.After(upTo) {
+		upTo = from.Timestamp
+	}
+	pool, err := s.IsPool(ctx, key, label, upTo)
+	if err != nil {
+		return "", err
+	}
+	if !pool {
+		return from.ContentHash, nil
+	}
+	if !from.Timestamp.Before(to.Timestamp) {
+		return "", nil
+	}
+	_, hash, found, err := s.memberBaselineRef(ctx, key, "query_stats", label, *toStart, to.Timestamp, from.Timestamp)
+	if err != nil || !found {
+		return "", err
+	}
+	return hash, nil
+}
+
+func (s *Store) queryPostmasterStart(ctx context.Context, key SnapshotKey, id int64) (*time.Time, error) {
+	var raw sql.NullString
+	err := s.db.QueryRowContext(ctx,
+		`SELECT `+nodeJSONExpr("", "$.node.postmaster_start_time")+`
+		   FROM query_stats WHERE project_id = ? AND database_id = ? AND id = ?`,
+		string(key.ProjectID), string(key.DatabaseID), id,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || raw.String == "" {
+		return nil, nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw.String)
+	if err != nil {
+		return nil, fmt.Errorf("query capture %d has invalid postmaster start time: %w", id, err)
+	}
+	return &at, nil
+}
+
 // Start times are compared parsed, not as text: the payload keeps the zone
 // offset the driver returned, so one instant can be spelled several ways.
-func (s *Store) memberBaselineID(ctx context.Context, key SnapshotKey, table, label string, started, before, notAfter time.Time) (int64, bool, error) {
+func (s *Store) memberBaselineRef(ctx context.Context, key SnapshotKey, table, label string, started, before, notAfter time.Time) (int64, string, bool, error) {
 	// whole-second timestamps: "before `before`" is "at or before the previous
 	// second", keeping one indexable upper bound
 	bound := before.Truncate(time.Second).Add(-time.Second)
@@ -90,30 +150,31 @@ func (s *Store) memberBaselineID(ctx context.Context, key SnapshotKey, table, la
 	rows, err := s.db.QueryContext(ctx, memberBaselineSQL(table),
 		string(key.ProjectID), string(key.DatabaseID), label, formatHistoryTS(bound), memberBaselineScan)
 	if err != nil {
-		return 0, false, err
+		return 0, "", false, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var (
-			id int64
-			st sql.NullString
+			id   int64
+			hash string
+			st   sql.NullString
 		)
-		if err := rows.Scan(&id, &st); err != nil {
-			return 0, false, err
+		if err := rows.Scan(&id, &hash, &st); err != nil {
+			return 0, "", false, err
 		}
 		if !st.Valid {
 			continue
 		}
 		if at, perr := time.Parse(time.RFC3339Nano, st.String); perr == nil && at.Equal(started) {
-			return id, true, nil
+			return id, hash, true, nil
 		}
 	}
-	return 0, false, rows.Err()
+	return 0, "", false, rows.Err()
 }
 
 func memberBaselineSQL(table string) string {
-	return `SELECT id, ` + nodeJSONExpr("", "$.node.postmaster_start_time") + `
+	return `SELECT id, content_hash, ` + nodeJSONExpr("", "$.node.postmaster_start_time") + `
 	          FROM ` + table + `
 	         WHERE project_id = ? AND database_id = ? AND node_source = ? AND timestamp <= ?
 	         ORDER BY timestamp DESC, id DESC LIMIT ?`

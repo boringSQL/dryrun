@@ -60,7 +60,7 @@ func countSummaries(t *testing.T, store *Store, k SnapshotKey) int {
 	return n
 }
 
-func TestPutSummariesUpsertsAndGuardsVersions(t *testing.T) {
+func TestPutSummariesReplacesByKey(t *testing.T) {
 	store := testStore(t)
 	k := key("acme", "primary")
 	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
@@ -76,33 +76,11 @@ func TestPutSummariesUpsertsAndGuardsVersions(t *testing.T) {
 	planner := *ss.Planner
 	planner.More = 2
 	updated.Planner = &planner
+	updated.SourceAt = base.Add(-time.Hour)
 	updated.ComputedAt = base.Add(time.Minute)
 	putSummary(t, store, k, &updated)
 	if got := listSummaries(t, store, k); len(got) != 1 || got[0].Planner.More != 2 {
-		t.Fatalf("same-source update: %+v", got)
-	}
-
-	olderSource := updated
-	olderSource.SourceAt = base.Add(-time.Hour)
-	putSummary(t, store, k, &olderSource)
-	if got := listSummaries(t, store, k); len(got) != 1 || got[0].Planner.More != 2 {
-		t.Fatalf("older source downgraded summary: %+v", got)
-	}
-
-	future := updated
-	future.Version = snapshot.SummaryVersion + 1
-	planner.More = 3
-	future.Planner = &planner
-	putSummary(t, store, k, &future)
-
-	downgrade := updated
-	planner.More = 4
-	downgrade.Planner = &planner
-	downgrade.SourceAt = base.Add(time.Hour)
-	putSummary(t, store, k, &downgrade)
-	if got := listSummaries(t, store, k); len(got) != 1 ||
-		got[0].Version != snapshot.SummaryVersion+1 || got[0].Planner.More != 3 {
-		t.Fatalf("older version downgraded newer summary: %+v", got)
+		t.Fatalf("plain replace: %+v", got)
 	}
 }
 

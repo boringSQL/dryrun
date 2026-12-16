@@ -26,17 +26,20 @@ type summarizeOptions struct {
 	Refresh bool
 }
 
-type summarizeCounts struct{ Computed, UpToDate int }
+type (
+	summarizeCounts struct{ Computed, UpToDate int }
 
-// one counter pair per stream, indexed by the SnapshotKindTag value
-type summarizeResult [4]summarizeCounts
+	// one counter pair per stream, indexed by the SnapshotKindTag value
+	summarizeResult [4]summarizeCounts
 
-// summarizeChain is one stream's canonical rows, oldest first.
-type summarizeChain struct {
-	kind          history.SnapshotKind
-	rows          []history.SnapshotSummary
-	needsBaseline bool
-}
+	// summarizeChain is one stream's rows, oldest first; owners mark newest per hash
+	summarizeChain struct {
+		kind          history.SnapshotKind
+		rows          []history.SnapshotSummary
+		owners        []bool
+		needsBaseline bool
+	}
+)
 
 func snapshotSummarizeCmd(historyDB *string) *cobra.Command {
 	var (
@@ -104,7 +107,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 		want := make([]bool, len(chain.rows))
 		anyWant := false
 		for i, row := range chain.rows {
-			if !opts.selects(row) {
+			if !chain.owners[i] || !opts.selects(row) {
 				continue
 			}
 			k := rowSummaryKey(row)
@@ -113,11 +116,31 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 			if i > 0 {
 				prevHash = chain.rows[i-1].ContentHash
 			}
-			if needsSummary(row, old, prevHash, opts.Refresh) {
+
+			current := !needsSummary(row, old, prevHash, opts.Refresh)
+			if current && chain.kind.Tag == history.KindQuery && old.Version == snapshot.SummaryVersion {
+				expected := ""
+				if i > 0 {
+					var err error
+					expected, err = store.QueryBaselineHash(ctx, key, row.NodeLabel, chain.rows[i-1], row)
+					if err != nil {
+						if ctx.Err() != nil {
+							return out, ctx.Err()
+						}
+						slog.Warn("could not validate query baseline", "hash", row.ContentHash, "err", err)
+						current = false
+					}
+				}
+				if current && old.BaselineHash != expected {
+					current = false
+				}
+			}
+			if !current {
 				want[i] = true
 				anyWant = true
 				continue
 			}
+
 			out[chain.kind.Tag].UpToDate++
 		}
 		if !anyWant {
@@ -183,32 +206,37 @@ func summarizeChains(ctx context.Context, store *history.Store, key history.Snap
 		if err != nil {
 			return nil, err
 		}
-		if rows = canonicalRows(rows); len(rows) == 0 {
+		if len(rows) == 0 {
 			continue
 		}
+		rows = timeOrderedRows(rows)
 		chains = append(chains, summarizeChain{
 			kind:          kind,
 			rows:          rows,
+			owners:        newestOwners(rows),
 			needsBaseline: kind.Tag != history.KindActivity,
 		})
 	}
 	return chains, nil
 }
 
-// Rows arrive newest first; one summary per content hash is owned by the
-// newest row. Oldest-first order lets the caller keep a rolling baseline.
-func canonicalRows(rows []history.SnapshotSummary) []history.SnapshotSummary {
+// Keep older content twins so baselines stay time-ordered.
+func timeOrderedRows(rows []history.SnapshotSummary) []history.SnapshotSummary {
+	slices.Reverse(rows)
+	return rows
+}
+
+func newestOwners(rows []history.SnapshotSummary) []bool {
+	owners := make([]bool, len(rows))
 	seen := make(map[string]bool, len(rows))
-	out := make([]history.SnapshotSummary, 0, len(rows))
-	for _, row := range rows {
-		if seen[row.ContentHash] {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if seen[rows[i].ContentHash] {
 			continue
 		}
-		seen[row.ContentHash] = true
-		out = append(out, row)
+		seen[rows[i].ContentHash] = true
+		owners[i] = true
 	}
-	slices.Reverse(out)
-	return out
+	return owners
 }
 
 // The schema payload can refresh in place under one hash, so schema reads the
@@ -296,16 +324,19 @@ func summarizeRow(ctx context.Context, store *history.Store, key history.Snapsho
 	case history.KindQuery:
 		base, own := prev.AsQueryStats(), false
 		if base != nil {
+			ss.BaselineHash = prev.ContentHash()
 			pooled, _, refusal, err := snapdiff.PairBaseline(ctx, store, key, prev, cur)
 			if err != nil {
 				return nil, err
 			}
 			if refusal != "" {
+				ss.BaselineHash = ""
 				ss.Query = &snapshot.QuerySummary{Incomparable: refusal}
 				return ss, nil
 			}
 			if pooled != nil {
 				base, own = pooled.AsQueryStats(), true
+				ss.BaselineHash = pooled.ContentHash()
 			}
 		}
 		ss.Query = summary.Query(base, cur.AsQueryStats())

@@ -25,8 +25,7 @@ type (
 	}
 )
 
-// PutSummaries upserts a batch in one transaction. Equal-version summaries
-// replace when their source is not older, or when the canonical row moved.
+// PutSummaries replaces summaries by key; callers skip newer versions.
 func (s *Store) PutSummaries(ctx context.Context, key SnapshotKey, summaries []*snapshot.StreamSummary) error {
 	rows := make([]summaryRow, 0, len(summaries))
 	for _, ss := range summaries {
@@ -76,11 +75,7 @@ func (s *Store) PutSummaries(ctx context.Context, key SnapshotKey, summaries []*
 			    source_at       = excluded.source_at,
 			    summary_version = excluded.summary_version,
 			    computed_at     = excluded.computed_at,
-			    summary_json    = excluded.summary_json
-			WHERE excluded.summary_version > stream_summaries.summary_version
-			   OR (excluded.summary_version = stream_summaries.summary_version
-			       AND (excluded.source_at >= stream_summaries.source_at
-			            OR excluded.taken_at <> stream_summaries.taken_at))`,
+			    summary_json    = excluded.summary_json`,
 			string(key.ProjectID), string(key.DatabaseID), ss.Kind, ss.Node,
 			ss.SchemaRef, ss.ContentHash, row.taken, row.source, ss.Version,
 			row.written, row.raw,

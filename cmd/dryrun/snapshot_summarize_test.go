@@ -165,11 +165,14 @@ func TestSummarizeSchemaTwins(t *testing.T) {
 		history.WrapSchema(schemaSnap("s-b", t1.Add(time.Hour), "d1", users)),
 		history.WrapSchema(schemaSnap("s-a", t1.Add(2*time.Hour), "d1", users)))
 
-	// A -> B -> A: the older A twin is not a second candidate
+	// A -> B -> A: older A is B's baseline but does not own a summary.
 	res, err := runSummarize(ctx, store, k, summarizeOptions{}, io.Discard)
 	must(t, err)
 	if got := res[history.KindSchema]; got.Computed != 2 {
 		t.Errorf("schema counts = %+v, want two canonical rows", got)
+	}
+	if b := summaryOf(t, store, k, history.KindSchema, "", "s-b"); b == nil || b.Schema.FromHash != "s-a" {
+		t.Errorf("B = %+v, want the older A as baseline", b)
 	}
 	canonical := summaryOf(t, store, k, history.KindSchema, "", "s-a")
 	if canonical == nil || !canonical.TakenAt.Equal(t1.Add(2*time.Hour)) || canonical.Schema.FromHash != "s-b" {
@@ -237,14 +240,28 @@ func TestSummarizeQueryPool(t *testing.T) {
 	if own == nil || own.Query.Incomparable != "" || !own.Query.OwnBaseline {
 		t.Fatalf("q-2 = %+v, want its own server's baseline", own)
 	}
-	if own.Query.FromHash != "q-0" || own.Query.Window != 2*time.Hour {
-		t.Errorf("q-2 baseline = %q window %s, want q-0 over two hours", own.Query.FromHash, own.Query.Window)
+	if own.Query.FromHash != "q-0" || own.BaselineHash != "q-0" || own.Query.Window != 2*time.Hour {
+		t.Errorf("q-2 baseline = %q/%q window %s, want q-0 over two hours", own.Query.FromHash, own.BaselineHash, own.Query.Window)
 	}
 
 	// a server that has never answered before has no baseline: subtract nothing
 	refused := summaryOf(t, store, k, history.KindQuery, "primary", "q-3")
-	if refused == nil || !strings.Contains(refused.Query.Incomparable, "rotates") || refused.Query.OwnBaseline {
+	if refused == nil || !strings.Contains(refused.Query.Incomparable, "rotates") || refused.Query.OwnBaseline || refused.BaselineHash != "" {
 		t.Errorf("q-3 = %+v, want a rotation refusal", refused)
+	}
+
+	// A late own-server capture changes q-2's baseline without changing its predecessor.
+	late := syncTestQueryStats("sh-1", "q-late", "primary", t1.Add(30*time.Minute))
+	late.Node.PostmasterStartTime = &s1
+	putCaptures(t, store, k, history.WrapQueryStats(late))
+	res, err := runSummarize(context.Background(), store, k, summarizeOptions{}, io.Discard)
+	must(t, err)
+	if got := res[history.KindQuery]; got.Computed != 3 || got.UpToDate != 2 {
+		t.Errorf("query counts after late capture = %+v, want 3 computed, 2 up to date", got)
+	}
+	own = summaryOf(t, store, k, history.KindQuery, "primary", "q-2")
+	if own == nil || own.BaselineHash != "q-late" || own.Query.FromHash != "q-late" || own.Query.Window != 90*time.Minute {
+		t.Errorf("q-2 after late capture = %+v, want q-late as baseline over 90m", own)
 	}
 }
 

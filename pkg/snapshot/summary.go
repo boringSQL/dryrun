@@ -2,19 +2,20 @@ package snapshot
 
 import "time"
 
-const SummaryVersion = 1
+const SummaryVersion = 2
 
 type (
 	StreamSummary struct {
-		Kind        string    `json:"kind"` // schema|planner|activity|query
-		Node        string    `json:"node,omitempty"`
-		SchemaRef   string    `json:"schema_ref_hash"`
-		ContentHash string    `json:"content_hash"`
-		TakenAt     time.Time `json:"taken_at"`
-		SourceAt    time.Time `json:"source_at"`
-		Version     int       `json:"summary_version"`
-		ComputedAt  time.Time `json:"computed_at"`
-		PrevHash    string    `json:"prev_hash,omitempty"` // chain predecessor when computed; empty for activity
+		Kind         string    `json:"kind"` // schema|planner|activity|query
+		Node         string    `json:"node,omitempty"`
+		SchemaRef    string    `json:"schema_ref_hash"`
+		ContentHash  string    `json:"content_hash"`
+		TakenAt      time.Time `json:"taken_at"`
+		SourceAt     time.Time `json:"source_at"`
+		Version      int       `json:"summary_version"`
+		ComputedAt   time.Time `json:"computed_at"`
+		PrevHash     string    `json:"prev_hash,omitempty"`     // chain predecessor when computed; empty for activity
+		BaselineHash string    `json:"baseline_hash,omitempty"` // query baseline used
 
 		Schema   *SchemaSummary   `json:"schema,omitempty"`
 		Planner  *PlannerSummary  `json:"planner,omitempty"`

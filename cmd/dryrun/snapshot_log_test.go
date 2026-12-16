@@ -294,7 +294,7 @@ func TestRenderCaptureSummaries(t *testing.T) {
 					ss.Planner = &snapshot.PlannerSummary{NoBaseline: true}
 				}),
 			}},
-			"~ summary v2",
+			fmt.Sprintf("~ summary v%d", snapshot.SummaryVersion+1),
 		},
 	}
 	for _, tc := range cases {
