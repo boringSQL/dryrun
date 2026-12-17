@@ -36,6 +36,25 @@ This is the side an agent or teammate actually interacts with.
 Rule of thumb: **if you would not hand a value to your AI assistant, it
 must not be in the snapshot.**
 
+## Network egress
+
+The MCP server and local-only commands make no network calls. The main
+outbound destinations are:
+
+| Destination | Trigger | Data sent | How to disable |
+|-------------|---------|-----------|----------------|
+| Your PostgreSQL server(s) | Prod-reading CLI commands (`init`, `probe`, `dump-schema`, `drift`, `snapshot capture/diff`, `lint --db`) when given `--db`/`DATABASE_URL`, a profile `db_url`, `dump-schema --source`/`SOURCE_DATABASE_URL`, `snapshot capture --from`/`--node`/`--all` (`[[node]]`), or `snapshot diff --live` | SQL queries over the connection you supply; credentials from the connection URL | unset `DATABASE_URL` and `SOURCE_DATABASE_URL`, remove live `db_url`/`[[node]]` entries, and avoid the live flags; offline mode does not block this connection |
+| `api.github.com` (`/repos/boringSQL/dryrun/releases/latest`) | Update check: interactive terminal, network fetch at most once per 24h, never on `mcp-serve`, `completion` or `help` | HTTPS GET; version in the `User-Agent` (`dryrun/<version>`), no snapshot data or user identifiers | `DRYRUN_NO_UPDATE_CHECK=1`, `update = false` in `dryrun.toml`, `CI` set, or offline mode |
+| S3 / GCS endpoints, plus cloud auth endpoints (AWS STS/IMDS, GCP metadata/OAuth, `gcloud auth print-access-token`) | `snapshot pull` from `s3://` or `gs://` (via `--from-path` or a configured remote) | Requests for snapshot objects; credentials from the AWS/GCP SDK or credential discovery | use a local `--from-path`/`--to-path`, or offline mode |
+| OCI registry (e.g. `ghcr.io`), plus Docker credential helpers | `snapshot push`/`pull --oci` or `--remote`, `snapshot capture --push` | Snapshot bytes on push; registry auth from Docker config/credential helpers, ADC or `token_env` | use a local path, or offline mode |
+
+**Offline mode** disables every built-in outbound call except the PostgreSQL
+connection you explicitly point prod-reading commands at. Set
+`DRYRUN_OFFLINE=1` in the environment or `offline = true` at the top level of
+`dryrun.toml`. The update check is skipped and remote snapshot commands fail
+with a clear error; local filesystem stores and all offline commands keep
+working. A falsy `DRYRUN_OFFLINE` (`0`/`false`) does not override `offline = true`.
+
 ## CLI, the side that touches production
 
 The CLI is the only place real credentials live. Run it as a DBA, not

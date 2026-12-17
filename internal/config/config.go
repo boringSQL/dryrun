@@ -25,6 +25,7 @@ type (
 		QueryStats   *QueryStatsConfig        `toml:"query_stats"`
 		Calendar     *CalendarConfig          `toml:"calendar"`
 		Nodes        []NodeConfig             `toml:"node"`
+		Offline      *bool                    `toml:"offline"`
 		Update       *bool                    `toml:"update"`
 	}
 

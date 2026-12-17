@@ -118,12 +118,18 @@ func checkUpdate(ctx context.Context, w io.Writer, o updateOpts) {
 }
 
 func envUpdateCheckOff() bool {
-	return os.Getenv("CI") != "" || os.Getenv("DRYRUN_NO_UPDATE_CHECK") != ""
+	return os.Getenv("CI") != "" || os.Getenv("DRYRUN_NO_UPDATE_CHECK") != "" || offlineEnv()
 }
 
 func configUpdateCheckOff() bool {
-	_, cfg, err := loadProjectConfig()
-	return err == nil && cfg.Update != nil && !*cfg.Update
+	cfg, err := loadOptionalConfig()
+	if err != nil {
+		return true // fail closed when the config cannot be read
+	}
+	if offlineConfigured(cfg) {
+		return true
+	}
+	return cfg != nil && cfg.Update != nil && !*cfg.Update
 }
 
 func validReleaseTag(tag string) bool {

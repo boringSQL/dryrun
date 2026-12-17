@@ -65,16 +65,28 @@ func TestParseEmptyConfig(t *testing.T) {
 	}
 }
 
-func TestParse_Update(t *testing.T) {
+func TestParse_BoolFlags(t *testing.T) {
 	yes, no := true, false
 	tests := []struct {
-		name string
-		toml string
-		want *bool
+		name                string
+		toml                string
+		wantUpdate, wantOff *bool
 	}{
-		{"absent", "", nil},
-		{"enabled", "update = true\n", &yes},
-		{"disabled", "update = false\n", &no},
+		{"absent", "", nil, nil},
+		{"update enabled", "update = true\n", &yes, nil},
+		{"update disabled", "update = false\n", &no, nil},
+		{"offline enabled", "offline = true\n", nil, &yes},
+		{"offline disabled", "offline = false\n", nil, &no},
+		{"both", "update = false\noffline = true\n", &no, &yes},
+	}
+	assertBool := func(t *testing.T, name string, got, want *bool) {
+		t.Helper()
+		if (got == nil) != (want == nil) {
+			t.Fatalf("%s = %v, want %v", name, got, want)
+		}
+		if want != nil && *got != *want {
+			t.Errorf("%s = %v, want %v", name, *got, *want)
+		}
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,12 +94,8 @@ func TestParse_Update(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (cfg.Update == nil) != (tc.want == nil) {
-				t.Fatalf("update = %v, want %v", cfg.Update, tc.want)
-			}
-			if tc.want != nil && *cfg.Update != *tc.want {
-				t.Errorf("update = %v, want %v", *cfg.Update, *tc.want)
-			}
+			assertBool(t, "update", cfg.Update, tc.wantUpdate)
+			assertBool(t, "offline", cfg.Offline, tc.wantOff)
 		})
 	}
 }

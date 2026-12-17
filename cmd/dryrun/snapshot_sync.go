@@ -247,6 +247,13 @@ func buildRemoteStore(ctx context.Context, name string, push bool) (history.Snap
 
 // Refused here, not at Put: a deduped Put would report success.
 func openBucketStore(ctx context.Context, u history.ObjectURL, opts history.S3Options, push bool) (history.SnapshotStore, error) {
+	off, err := offlineMode()
+	if err != nil {
+		return nil, err
+	}
+	if off {
+		return nil, offlineRefusal("remote snapshot store")
+	}
 	if push {
 		return nil, fmt.Errorf("push to %s:// is not supported yet: %s", u.Scheme, history.BucketUploadHint)
 	}
@@ -257,6 +264,13 @@ func openBucketStore(ctx context.Context, u history.ObjectURL, opts history.S3Op
 }
 
 func buildOCIStore(base, tokenEnv, authMode string) (history.SnapshotStore, error) {
+	off, err := offlineMode()
+	if err != nil {
+		return nil, err
+	}
+	if off {
+		return nil, offlineRefusal("OCI registry")
+	}
 	client, err := history.NewAuthClient(history.AuthConfig{TokenEnv: tokenEnv, Mode: authMode})
 	if err != nil {
 		return nil, err

@@ -28,6 +28,22 @@ id = "myapp"
 
 Identifies the project. Snapshots are keyed by `(project_id, database_id)` so a single store can hold history for multiple projects without collisions. Defaults to the cwd basename if absent.
 
+## Network
+
+Top-level keys (place before any `[table]` section):
+
+```toml
+offline = true   # disable the update check and remote snapshot stores
+update = false   # skip only the daily update check
+```
+
+`offline = true` (or `DRYRUN_OFFLINE=1`) disables every built-in outbound
+call: the update check is skipped and remote snapshot commands fail. The env
+var and config are ORed: a falsy `DRYRUN_OFFLINE` (`0`/`false`) does not
+override `offline = true`. Local stores and offline commands keep working;
+direct PostgreSQL connections made by prod-reading commands are unaffected.
+`update = false` only silences the interactive update check.
+
 ## Profiles
 
 A profile names the snapshot key dryrun reads under, and optionally how to connect to a live database. Most projects have two or three: one for offline work, one for local dev, maybe one for staging.
