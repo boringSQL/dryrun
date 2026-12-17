@@ -35,16 +35,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # linux uses make build-static (docker)
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         if: runner.os != 'Linux'
         with:
           go-version-file: go.mod
       # Windows cgo build needs a GCC toolchain (pg_query_go uses -std=gnu99)
       - name: Set up MinGW (Windows)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: MINGW64
           install: mingw-w64-x86_64-gcc
@@ -72,13 +72,13 @@ jobs:
       - name: Archive (zip)
         if: runner.os == 'Windows'
         run: 7z a dry_run_cli-${{ matrix.target }}.zip dryrun.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tar-${{ matrix.target }}
           path: dry_run_cli-${{ matrix.target }}.*
           retention-days: 1
       # raw binary for the npm platform packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bin-${{ matrix.node_target }}
           path: dryrun${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -89,15 +89,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # build provenance attestation
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: tar-*
           merge-multiple: true
           path: dist/
       - name: Checksums
         run: cd dist && shasum -a 256 *.tar.xz *.zip > checksums.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-checksums: dist/checksums.txt
       - name: Publish release
         run: |
           gh release create "$GITHUB_REF_NAME" \
@@ -123,8 +129,8 @@ jobs:
       # ghcr reads the index annotations
       DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: bin-linux-*
           path: bins/
@@ -133,15 +139,15 @@ jobs:
           mkdir -p dist/linux/amd64 dist/linux/arm64
           cp bins/bin-linux-x64/dryrun dist/linux/amd64/dryrun
           cp bins/bin-linux-arm64/dryrun dist/linux/arm64/dryrun
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # no latest / x.y on prereleases
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -153,7 +159,7 @@ jobs:
           annotations: |
             org.opencontainers.image.description=PostgreSQL schema intelligence
       # smoke before push
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: dist
           file: Dockerfile
@@ -163,7 +169,7 @@ jobs:
       - name: Smoke test
         run: docker run --rm dryrun:smoke version
       # no RUN steps -> no qemu needed
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: dist
           file: Dockerfile
@@ -194,12 +200,12 @@ jobs:
     # that branch. Bind the six packages to a GitHub Environment with required
     # reviewers and add `environment:` here and on npm-oidc-check.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # No registry-url on purpose: setup-node would still write an unresolved
       # _authToken=${NODE_AUTH_TOKEN} into .npmrc, turning a failed OIDC
       # exchange into a misleading "404 Not Found - PUT" (v0.16.0/v0.16.1)
       # instead of ENEEDAUTH. registry.npmjs.org is npm's default anyway.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           # off on publishing jobs: a poisoned cache could leak the OIDC token
@@ -207,7 +213,7 @@ jobs:
       # Node 24 ships npm 11.x; this just pins the floor (^11 keeps npm 12 out).
       - name: Ensure npm supports trusted publishing
         run: npm install -g npm@^11.5.1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: bin-*
           path: bins/
@@ -270,15 +276,21 @@ jobs:
       id-token: write # OIDC; no stored registry credential
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Stamp version into server.json
         run: node npm/scripts/set-version.mjs "${GITHUB_REF_NAME#v}"
       - name: Install mcp-publisher
+        env:
+          MCP_PUBLISHER_VERSION: v1.8.34
+          MCP_PUBLISHER_SHA256: 30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692
         run: |
-          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+          asset="mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL -o "$asset" "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${asset}"
+          echo "${MCP_PUBLISHER_SHA256}  ${asset}" | sha256sum -c -
+          tar xzf "$asset" mcp-publisher
       - name: Validate server.json
         run: ./mcp-publisher validate
       - name: Authenticate to MCP registry

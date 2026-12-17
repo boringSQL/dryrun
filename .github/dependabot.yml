@@ -5,3 +5,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # actions are pinned by commit SHA; keep the pins current
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
