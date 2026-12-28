@@ -493,6 +493,32 @@ masks_file = "/etc/dryrun/masks.yml"
 	}
 }
 
+// TestProfileMasksURIPreserved: masks_file may be gs:// or s3:// URI; rebasing
+// it onto project_root would corrupt it.
+func TestProfileMasksURIPreserved(t *testing.T) {
+	for _, uri := range []string{
+		"gs://bucket/path/data-masking-policy.yml",
+		"s3://bucket/path/data-masking-policy.yml",
+	} {
+		cfg, err := Parse(`
+[profiles.dev]
+db_url = "postgres://dev/x"
+masks_file = "` + uri + `"
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "dev"
+		rp, err := cfg.ResolveProfile(nil, &name, "/tmp/demo-root")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rp.MasksFile == nil || *rp.MasksFile != uri {
+			t.Errorf("URI masks_file should be untouched: got %v, want %s", rp.MasksFile, uri)
+		}
+	}
+}
+
 // TestProfileMasksOmitted: a profile that declares neither key must leave both
 // ResolvedProfile fields at their zero values — a nil *string and a nil slice.
 // resolveMaskPolicy treats nil as the signal to "fall through to discovery",

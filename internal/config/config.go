@@ -9,6 +9,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/boringsql/fixturize/masking"
+
 	"github.com/boringsql/dryrun/internal/history"
 	"github.com/boringsql/dryrun/pkg/lint"
 )
@@ -381,7 +383,7 @@ func resolveProfileConfig(name string, profile *ProfileConfig, projectRoot strin
 	rp.DatabaseID = &d
 	if profile.MasksFile != nil {
 		p := *profile.MasksFile
-		if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(p) && !masking.IsURI(p) {
 			p = filepath.Join(projectRoot, p)
 		}
 		rp.MasksFile = &p
