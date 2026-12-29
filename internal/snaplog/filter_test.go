@@ -1,4 +1,4 @@
-package main
+package snaplog
 
 import (
 	"errors"
@@ -66,7 +66,7 @@ func TestFilterTable(t *testing.T) {
 		return diff.Change{Type: diff.TableAdded, Object: diff.ObjectRef{Kind: "table", Schema: &pub, Name: name}}
 	}
 	mixed := &diff.SchemaDelta{Changes: []diff.Change{change("a"), change("b")}}
-	in := []schemaVersion{
+	in := []Version{
 		{Ref: 0, Delta: mixed},
 		{Ref: 1, Delta: &diff.SchemaDelta{Changes: []diff.Change{change("b")}}},
 		{Ref: 2, DiffErr: errors.New("corrupt")},
@@ -81,7 +81,7 @@ func TestFilterTable(t *testing.T) {
 	}
 }
 
-func refs(vs []schemaVersion) []int {
+func refs(vs []Version) []int {
 	out := make([]int, len(vs))
 	for i, v := range vs {
 		out[i] = v.Ref

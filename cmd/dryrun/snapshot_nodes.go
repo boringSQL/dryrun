@@ -9,12 +9,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/boringsql/dryrun/internal/history"
+	"github.com/boringsql/dryrun/internal/snaplog"
 )
 
-const (
-	nodeStaleAfter = 7 * 24 * time.Hour
-	nodeNoCapture  = "-"
-)
+const nodeNoCapture = "-"
 
 func snapshotNodesCmd(historyDB *string) *cobra.Command {
 	var jsonOutput, pretty bool
@@ -107,43 +105,7 @@ func membersCell(n history.NodeSummary) string {
 }
 
 func printNodeWarnings(nodes []history.NodeSummary) {
-	var warnings []string
-	for _, n := range nodes {
-		if n.RoleFlipped {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: captured under more than one role. A promotion, or two nodes sharing a label.", n.Label))
-		}
-		if n.Role == history.NodeRoleUnknown {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: no role recorded; the role guard cannot check this label.", n.Label))
-		}
-		if n.Oscillating && !n.Pool {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: alternating between %d servers; their counters interleave under one label and deltas will be wrong. "+
-					"If it names a pool, set pool = true on its [[node]].", n.Label, n.Members))
-		}
-		if n.Members > 1 && !n.Oscillating {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: %d different servers seen, one after another (a restart or a replacement).", n.Label, n.Members))
-		}
-		if n.Regressions > 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: cumulative counters went backwards in %d capture(s)%s with no restart or stats reset recorded; "+
-					"deltas across them are wrong -- two servers may share this label.", n.Label, n.Regressions, regressionSpan(n)))
-		}
-		if n.OrphanRows > 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: %d row(s) bound to no schema snapshot.", n.Label, n.OrphanRows))
-		}
-		if n.CorruptRows > 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: unreadable capture timestamp; last capture unknown.", n.Label))
-		}
-		if age := time.Since(n.LastCapture); !n.LastCapture.IsZero() && age > nodeStaleAfter {
-			warnings = append(warnings, fmt.Sprintf(
-				"%s: nothing captured in %d days.", n.Label, int(age.Hours()/24)))
-		}
-	}
+	warnings := snaplog.NodeWarnings(nodes, time.Now())
 	if len(warnings) == 0 {
 		return
 	}
@@ -151,19 +113,6 @@ func printNodeWarnings(nodes []history.NodeSummary) {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 	}
-}
-
-// " (2026-07-27 .. 2026-07-31)", or a single date when the falls are on one day.
-func regressionSpan(n history.NodeSummary) string {
-	if n.RegressionFirst == nil || n.RegressionLast == nil {
-		return ""
-	}
-	first := n.RegressionFirst.Format("2006-01-02")
-	last := n.RegressionLast.Format("2006-01-02")
-	if first == last {
-		return " (" + first + ")"
-	}
-	return " (" + first + " .. " + last + ")"
 }
 
 // "PostgreSQL 17.0 on x86_64..." -> "17.0"

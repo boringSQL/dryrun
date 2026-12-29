@@ -1,4 +1,4 @@
-package main
+package snaplog
 
 import (
 	"strings"
@@ -6,11 +6,9 @@ import (
 	"github.com/boringsql/dryrun/pkg/diff"
 )
 
-type (
-	qualName struct {
-		schema, name string
-	}
-)
+type qualName struct {
+	schema, name string
+}
 
 // Case-exact (names are stored already folded); no search_path. arg matches
 // literally ("a.b" is a legal name) or as schema.name split on the first dot.
@@ -56,8 +54,8 @@ func splitQual(q string) qualName {
 }
 
 // Oldest has no diff and drops out; DiffErr stays, hiding it would imply no change.
-func filterTable(versions []schemaVersion, arg string) []schemaVersion {
-	var out []schemaVersion
+func filterTable(versions []Version, arg string) []Version {
+	var out []Version
 	for _, v := range versions {
 		if v.DiffErr != nil {
 			out = append(out, v)
