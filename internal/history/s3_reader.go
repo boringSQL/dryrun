@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -29,6 +28,7 @@ type (
 		region    string
 		regionFix string // how to point at the right region, for wrap's message
 		client    *s3.Client
+		maxBytes  int64 // 0 = unlimited
 	}
 )
 
@@ -104,8 +104,11 @@ func (r *s3Reader) get(ctx context.Context, name string) ([]byte, error) {
 		return nil, r.wrap(name, err, true)
 	}
 	defer out.Body.Close()
-	raw, err := io.ReadAll(out.Body)
+	raw, err := readAtMost(out.Body, r.maxBytes)
 	if err != nil {
+		if errors.Is(err, errObjectTooLarge) {
+			return nil, fmt.Errorf("s3://%s/%s: %w: exceeds %d bytes", r.bucket, name, errObjectTooLarge, r.maxBytes)
+		}
 		return nil, r.wrap(name, err, true)
 	}
 	return raw, nil

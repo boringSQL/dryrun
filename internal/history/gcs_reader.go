@@ -3,8 +3,8 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -27,6 +27,7 @@ type (
 		client   *http.Client
 		auth     *gcsAuth // nil against an emulator
 		backoff  time.Duration
+		maxBytes int64 // 0 = unlimited
 	}
 
 	gcsListPage struct {
@@ -45,6 +46,14 @@ func NewGCSStore(ctx context.Context, u ObjectURL, streamFor func(SnapshotKey) s
 	if u.Scheme != "gs" {
 		return nil, fmt.Errorf("not a gs:// URL: %s", u)
 	}
+	r, err := newGCSReader(ctx, u.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	return newObjectStore(r, u, streamFor), nil
+}
+
+func newGCSReader(ctx context.Context, bucket string) (*gcsReader, error) {
 	// a stalled connection must not hang the pull: the header timeout is the
 	// one that matters
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -62,8 +71,7 @@ func NewGCSStore(ctx context.Context, u ObjectURL, streamFor func(SnapshotKey) s
 			return nil, err
 		}
 	}
-	r := &gcsReader{bucket: u.Bucket, endpoint: endpoint, client: &http.Client{Transport: tr, Timeout: 5 * time.Minute}, auth: auth, backoff: 500 * time.Millisecond}
-	return newObjectStore(r, u, streamFor), nil
+	return &gcsReader{bucket: bucket, endpoint: endpoint, client: &http.Client{Transport: tr, Timeout: 5 * time.Minute}, auth: auth, backoff: 500 * time.Millisecond}, nil
 }
 
 func (g *gcsReader) list(ctx context.Context, prefix string) ([]string, error) {
@@ -78,7 +86,7 @@ func (g *gcsReader) list(ctx context.Context, prefix string) ([]string, error) {
 			q.Set("pageToken", token)
 		}
 		u := g.endpoint + "/storage/v1/b/" + url.PathEscape(g.bucket) + "/o?" + q.Encode()
-		body, err := g.do(ctx, u, prefix, false)
+		body, err := g.do(ctx, u, prefix, false, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -100,11 +108,11 @@ func (g *gcsReader) get(ctx context.Context, name string) ([]byte, error) {
 	// the name is one path segment: "/" must go as %2F, "+" as %2B.
 	escaped := strings.ReplaceAll(url.PathEscape(name), "+", "%2B")
 	u := g.endpoint + "/storage/v1/b/" + url.PathEscape(g.bucket) + "/o/" + escaped + "?alt=media"
-	return g.do(ctx, u, name, true)
+	return g.do(ctx, u, name, true, g.maxBytes)
 }
 
 // do GETs u, retrying with a fresh token on 401 and backing off on 408/429/5xx.
-func (g *gcsReader) do(ctx context.Context, u, obj string, isGet bool) ([]byte, error) {
+func (g *gcsReader) do(ctx context.Context, u, obj string, isGet bool, maxBytes int64) ([]byte, error) {
 	where := "gs://" + g.bucket + "/" + obj
 	refreshed := false
 	for attempt := 1; ; attempt++ {
@@ -116,8 +124,10 @@ func (g *gcsReader) do(ctx context.Context, u, obj string, isGet bool) ([]byte, 
 				return nil, err
 			}
 		}
-		status, body, err := g.once(ctx, u, tok)
+		status, body, err := g.once(ctx, u, tok, maxBytes)
 		switch {
+		case errors.Is(err, errObjectTooLarge):
+			return nil, fmt.Errorf("%s: %w: exceeds %d bytes", where, errObjectTooLarge, maxBytes)
 		case err != nil:
 			if ctx.Err() != nil || attempt >= gcsAttempts {
 				return nil, fmt.Errorf("%s: %w", where, err)
@@ -144,7 +154,7 @@ func (g *gcsReader) do(ctx context.Context, u, obj string, isGet bool) ([]byte, 
 	}
 }
 
-func (g *gcsReader) once(ctx context.Context, u, tok string) (int, []byte, error) {
+func (g *gcsReader) once(ctx context.Context, u, tok string, maxBytes int64) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, nil, err
@@ -158,7 +168,7 @@ func (g *gcsReader) once(ctx context.Context, u, tok string) (int, []byte, error
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readAtMost(resp.Body, maxBytes)
 	if err != nil {
 		return 0, nil, err
 	}
