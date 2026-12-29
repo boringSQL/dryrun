@@ -555,6 +555,10 @@ func TestRunInitCapture_Masking(t *testing.T) {
 				}
 			}
 
+			if got, want := w.LastPlanner.Masking.PolicySHA256, tc.policy.SHA256(); got != want {
+				t.Errorf("PolicySHA256 = %q, want %q", got, want)
+			}
+
 			// Invariant: the stored content_hash must describe the stored
 			// (post-masking) payload. This is the recompute check from C5.
 			if got, want := w.LastPlanner.ContentHash,

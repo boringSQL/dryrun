@@ -1581,6 +1581,22 @@ func TestDigest_SensitiveToTriggerStateAndForce(t *testing.T) {
 	}
 }
 
+// PolicySHA256 is provenance, not stats: recording it must not move the
+// planner digest or historical captures would re-hash after upgrading.
+func TestPlannerContentHash_IgnoresMaskingPolicyDigest(t *testing.T) {
+	base := &PlannerStatsSnapshot{SchemaRefHash: "ddl-hash"}
+	withDigest := *base
+	withDigest.Masking = &MaskingInfo{
+		Applied:       true,
+		ColumnsMasked: 1,
+		JSONBStripped: true,
+		PolicySHA256:  "abc123",
+	}
+	if got, want := ComputePlannerContentHash(&withDigest), ComputePlannerContentHash(base); got != want {
+		t.Errorf("policy digest moved planner content hash: %s vs %s", got, want)
+	}
+}
+
 // relallvisible must be in the digest: a static table can be vacuumed without
 // relpages or reltuples moving, and dedup on an unchanged hash would otherwise
 // keep the stale visibility count forever. A document captured before the field

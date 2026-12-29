@@ -332,21 +332,31 @@ func buildMasker(ctx context.Context, key history.SnapshotKey) (*masking.Policy,
 	if err != nil || ref == "" {
 		return nil, err
 	}
-	if !masking.IsURI(ref) {
-		return masking.Load(ref, string(key.DatabaseID), policies)
+	var p *masking.Policy
+	if masking.IsURI(ref) {
+		offline, err := offlineMode()
+		if err != nil {
+			return nil, err
+		}
+		if offline {
+			return nil, offlineRefusal("fetching masking policy")
+		}
+		data, err := history.FetchObject(ctx, ref, history.S3Options{}, maxMasksFileBytes)
+		if err != nil {
+			return nil, fmt.Errorf("fetch masks file: %w", err)
+		}
+		p, err = masking.Parse(data, ref, string(key.DatabaseID), policies)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		p, err = masking.Load(ref, string(key.DatabaseID), policies)
+		if err != nil {
+			return nil, err
+		}
 	}
-	offline, err := offlineMode()
-	if err != nil {
-		return nil, err
-	}
-	if offline {
-		return nil, offlineRefusal("fetching masking policy")
-	}
-	data, err := history.FetchObject(ctx, ref, history.S3Options{}, maxMasksFileBytes)
-	if err != nil {
-		return nil, fmt.Errorf("fetch masks file: %w", err)
-	}
-	return masking.Parse(data, ref, string(key.DatabaseID), policies)
+	slog.Info("masking policy loaded", "sha256", p.SHA256())
+	return p, nil
 }
 
 type initOptions struct {

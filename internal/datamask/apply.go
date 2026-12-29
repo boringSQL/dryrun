@@ -15,6 +15,7 @@ func MaskPlanner(p *masking.Policy, snap *schema.PlannerStatsSnapshot) {
 	if p == nil {
 		return
 	}
+	snap.Masking.PolicySHA256 = p.SHA256()
 
 	// An inheritance parent carries an own-heap and an inherited row for the
 	// same column; both hold the same values, so mask both but count one column.

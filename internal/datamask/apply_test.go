@@ -1,7 +1,9 @@
 package datamask
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -102,12 +104,13 @@ func extEntry(table string, cols ...string) schema.ExtendedStatsEntry {
 // in one pass.
 func TestApplyPlannerMasksOnlySensitiveColumns(t *testing.T) {
 	// unqualified key: users.email is sensitive in any schema.
-	path := writeMasks(t, `version: 1
+	body := `version: 1
 databases:
   dev:
     columns:
       users.email: { expr: "x", tags: [pii] }
-`)
+`
+	path := writeMasks(t, body)
 	p, err := masking.Load(path, "dev", nil)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -123,6 +126,10 @@ databases:
 	MaskPlanner(p, snap)
 	if got := snap.Masking.ColumnsMasked; got != 1 {
 		t.Errorf("matched count: got %d, want 1", got)
+	}
+	wantDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+	if got := snap.Masking.PolicySHA256; got != wantDigest {
+		t.Errorf("PolicySHA256 = %q, want %q", got, wantDigest)
 	}
 	assertMasked(t, statsOf(t, snap, "users", "email"), "users.email")
 	assertPreserved(t, statsOf(t, snap, "users", "id"), "users.id")
