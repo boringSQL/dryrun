@@ -49,7 +49,9 @@ masks_file  = "data-masking-policy.yml"
 
 `database_id` defaults to `[project].id` when omitted, never to the profile name. Multi-database projects need one block in the YAML per captured database, even an empty one.
 
-`require_masks = true` makes a missing policy a hard error and disables `--no-masks`. Without it, a missing policy only warns and the capture runs unmasked.
+`masks_file` may be a local path or a `gs://` / `s3://` object URI (max 1 MiB), fetched at capture time with the same credentials `snapshot pull` uses; `--masks-file` overrides it and offline mode refuses remote URIs. Environments sharing one file use per-`database_id` blocks with a YAML anchor.
+
+`require_masks = true` makes a missing policy a hard error and disables `--no-masks`. Without it, a missing policy only warns and the capture runs unmasked; a configured remote URI that returns 404 still fails hard.
 
 Do not scaffold with `dryrun init` here: with `DATABASE_URL` set, a bare `dryrun init` captures immediately, without masks.
 
@@ -109,7 +111,8 @@ The new capture prints `Masked: 22 planner-stats columns`. That is dryrun's own 
 # 1. What dryrun claims it did
 sqlite3 -noheader .dryrun/history.db \
   "SELECT payload_json FROM planner_stats ORDER BY id DESC LIMIT 1" | jq -c .masking
-# {"applied":true,"columns_masked":22,"jsonb_mcv_stripped":true}
+# {"applied":true,"columns_masked":22,"jsonb_mcv_stripped":true,"policy_sha256":"<hex>"}
+sha256sum data-masking-policy.yml       # matches policy_sha256
 
 # 2. What actually survived
 ./residual-values.sh
@@ -138,7 +141,7 @@ dryrun remote add shared --ref ghcr.io/org/dryrun
 dryrun snapshot push --all --remote shared
 ```
 
-Send `data-masking-policy.yml` alongside: it documents what was masked and is what you rerun on the next capture.
+Send `data-masking-policy.yml` alongside: it documents what was masked and is what you rerun on the next capture. The capture records its SHA-256 as `masking.policy_sha256`, so the receiver can verify which policy was applied.
 
 A snapshot contains:
 

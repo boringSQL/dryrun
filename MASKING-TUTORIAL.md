@@ -59,13 +59,15 @@ Column keys can be `table.column` to match in any schema, or
 
 DryRun resolves the policy file in three ways, highest priority first:
 
-1. `--masks-file <path>` on `dryrun init`.
+1. `--masks-file <path-or-uri>` on `dryrun init`.
 2. `masks_file` in the active `dryrun.toml` profile.
 3. Auto-discovery, walking up from the working directory looking for
    `data-masking-policy.yml` and stopping at `.git`.
 
-If the file sits at the repo root, auto-discovery is enough. To be
-explicit:
+A path or `gs://` / `s3://` URI works in 1 and 2; remote policies are fetched
+at capture time with bucket-remote credentials (max 1 MiB). Auto-discovery is
+local only, and offline mode refuses remote URIs. If the file sits at the repo
+root, auto-discovery is enough. To be explicit:
 
 ```toml
 require_masks = true
@@ -75,13 +77,13 @@ id = "appdb"
 
 [profiles.dev]
 db_url     = "${DATABASE_URL}"
-masks_file = "data-masking-policy.yml"
+masks_file = "data-masking-policy.yml"   # or gs://bucket/appdb/data-masking-policy.yml
 ```
 
 The profile's `database_id` defaults to `[project].id` (not the profile
-name) and is what DryRun uses to select a block inside the YAML. Set it
-explicitly when the two differ. The block name in the policy file must
-match it, so `databases.dev` rather than `databases.default`.
+name) and selects a block inside the YAML; the key must match it exactly
+(`databases.dev`, not `databases.default`). Environments sharing one file
+use per-`database_id` blocks with a YAML anchor.
 
 ### Capture and verify
 
@@ -110,13 +112,15 @@ sqlite3 -noheader .dryrun/history.db \
 ```
 
 ```
-{"applied":true,"columns_masked":2,"extended_stats_masked":1,"jsonb_mcv_stripped":true}
+{"applied":true,"columns_masked":2,"extended_stats_masked":1,"jsonb_mcv_stripped":true,"policy_sha256":"<hex>"}
 {"c":"users.email","mcv":null}
 {"c":"users.phone","mcv":null}
 ```
 
-Masked columns show no `most_common_vals`. Non-sensitive columns keep
-their statistics, so plans on those columns stay realistic.
+`policy_sha256` is the SHA-256 of the raw policy file (`sha256sum
+data-masking-policy.yml`). Masked columns show no `most_common_vals`.
+Non-sensitive columns keep their statistics, so plans on those columns stay
+realistic.
 
 Multi-column MCV lists from `pg_statistic_ext_data` are dropped whole
 when any column they cover is sensitive. Their `n_distinct` and

@@ -38,10 +38,11 @@ update = false   # skip only the daily update check
 ```
 
 `offline = true` (or `DRYRUN_OFFLINE=1`) disables every built-in outbound
-call: the update check is skipped and remote snapshot commands fail. The env
-var and config are ORed: a falsy `DRYRUN_OFFLINE` (`0`/`false`) does not
-override `offline = true`. Local stores and offline commands keep working;
-direct PostgreSQL connections made by prod-reading commands are unaffected.
+call: the update check is skipped, and remote snapshot commands and remote
+`masks_file` policies fail. The env var and config are ORed: a falsy
+`DRYRUN_OFFLINE` (`0`/`false`) does not override `offline = true`. Local
+stores, local masks files and offline commands keep working; direct
+PostgreSQL connections made by prod-reading commands are unaffected.
 `update = false` only silences the interactive update check.
 
 ## Profiles
@@ -94,6 +95,30 @@ Every DB command (`init`, `probe`, `dump-schema`, `drift`, all `snapshot` subcom
 [profiles.dev]
 db_url = "postgres://${DB_USER}:${DB_PASS}@${DB_HOST}:5432/myapp"
 ```
+
+### Masking policy
+
+`masks_file` names the shared fixturize policy (`data-masking-policy.yml`);
+`--masks-file` overrides it. It may be a local path or a `gs://` / `s3://`
+object URI fetched at capture time (max 1 MiB) with the same credentials as
+bucket remotes. Relative paths resolve against the project root; auto-discovery
+is local only; offline mode refuses remote URIs.
+
+`database_id` must match a top-level key under `databases:` exactly; environments
+sharing a body use a YAML anchor:
+
+```yaml
+databases:
+  myapp_production: &myapp
+    columns:
+      users.email: { expr: "'x'", tags: [pii] }
+  myapp_staging: *myapp
+```
+
+`mask_policies` selects named policies' `include_tags`. `require_masks = true`
+turns a missing, malformed, mismatched or 404 policy into a hard error and
+refuses `--no-masks`. The raw policy's SHA-256 is stored as
+`masking.policy_sha256` in planner stats and logged on load.
 
 ## Remotes
 
