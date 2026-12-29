@@ -13,8 +13,6 @@ import (
 
 type (
 	summarizeOptions = snaplog.Options
-	summarizeRowRef  = snaplog.RowRef
-	summarizeCounts  = snaplog.Counts
 	summarizeResult  = snaplog.Result
 )
 

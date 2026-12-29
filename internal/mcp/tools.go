@@ -3,6 +3,8 @@ package mcp
 import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+
+	"github.com/boringsql/dryrun/internal/snaplog"
 )
 
 // mcp-go's NewTool defaults every tool to readOnly=false, destructive=true,
@@ -25,15 +27,15 @@ var (
 )
 
 // Register wires the full set: schema-only subset and history tools (snapshot_diff,
-// list_top_queries).
+// list_top_queries, snapshot_log, snapshot_nodes).
 func (s *Server) Register(srv *mcpserver.MCPServer) {
 	s.registerSchemaTools(srv)
 	s.registerHistoryTools(srv)
 }
 
 // RegisterOffline wires only the schema-only subset (no history.db, no pool):
-// the surface a hosted endpoint serves per request. Omits snapshot_diff and
-// list_top_queries.
+// the surface a hosted endpoint serves per request. Omits every history tool:
+// snapshot_diff, list_top_queries, snapshot_log and snapshot_nodes.
 func (s *Server) RegisterOffline(srv *mcpserver.MCPServer) {
 	s.registerSchemaTools(srv)
 }
@@ -223,5 +225,30 @@ func (s *Server) registerHistoryTools(srv *mcpserver.MCPServer) {
 			annHistory,
 		),
 		s.handleListTopQueries,
+	)
+	srv.AddTool(
+		mcp.NewTool("snapshot_log",
+			mcp.WithDescription("When asked what changed over time, or how old the timeline is: the schema-version timeline from local history, with the captures taken under each version and their stream summaries. Needs no database connection; reads the local history.db. Each version carries its content hash, latest~N ref_name (what snapshot_diff from/to accepts), taken_at, lived_seconds, the schema delta against its predecessor (unless oldest, or delta_omitted when cut for size), and the captures clustered under it with per-node summaries computed on demand without writing history. The newest version is first; older counts matching versions beyond this page. A kind/node filter can match nothing: that is an empty versions array, not an absent history. Results over ~64 KB are cut to a page fitting the budget; _meta.next carries the call for the next offset. Orphans hold captures bound to no stored schema and appear on the first page only. Lint deltas are not computed here -- use snapshot_diff for an object-level delta between two captured refs."),
+			mcp.WithString("since", mcp.Description("Only schema versions with a capture newer than this: duration (7d, 2w, 24h), UTC date (2006-01-02), or RFC3339.")),
+			mcp.WithString("kind",
+				mcp.Enum("schema", "planner", "activity", "query"),
+				mcp.Description("Filter captures by stream; omit for all streams. kind=schema with node= matches nothing, since schema captures are not node-scoped."),
+			),
+			mcp.WithString("node", mcp.Description("Filter captures to one node label (activity/query only).")),
+			mcp.WithString("table", mcp.Description("Only versions whose schema delta touches this table, view, function, type or extension (schema.name pins the schema).")),
+			mcp.WithNumber("limit", mcp.DefaultNumber(snaplog.DefaultLogLimit), mcp.Description("Max schema versions to return (default 20, 0 = all); older reports how many beyond this page exist, and _meta.next pages with offset.")),
+			mcp.WithNumber("offset", mcp.DefaultNumber(0), mcp.Description("Skip the first N matching versions; a truncated or older-bearing result sets _meta.next to the next offset.")),
+			mcp.WithRawOutputSchema(snapshotLogOutputSchema),
+			annHistory,
+		),
+		s.handleSnapshotLog,
+	)
+	srv.AddTool(
+		mcp.NewTool("snapshot_nodes",
+			mcp.WithDescription("When asked which nodes were captured, whether a label rotated or changed role, or how old a node's captures are: the node inventory from local history. Needs no database connection; reads the local history.db. Each node carries role (unknown when unrecorded), PostgreSQL version, streams, row counts, distinct servers seen in the recent fingerprint window (members), oscillations, pool marker, counter regressions, and stale when its last capture is over 7 days old. members is 0 when fingerprinted_rows is 0 (unknown), and a single sighting is a provisional 1 rather than proof of one machine. warnings carries the same anomalies the CLI prints beside its node table. schema and planner captures are not node-scoped, so they do not appear here."),
+			mcp.WithRawOutputSchema(snapshotNodesOutputSchema),
+			annHistory,
+		),
+		s.handleSnapshotNodes,
 	)
 }

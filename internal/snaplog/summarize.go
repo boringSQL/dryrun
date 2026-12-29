@@ -24,6 +24,7 @@ type (
 		Node       string
 		Rows       map[RowRef]bool // exact visible rows; nil uses the filters
 		BestEffort bool            // read paths continue in memory when writes fail
+		NoPersist  bool            // compute missing summaries without writing stream_summaries
 	}
 
 	RowRef struct {
@@ -63,6 +64,14 @@ func RunSummarize(ctx context.Context, store *history.Store, key history.Snapsho
 }
 
 func EnsureSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey, rows []history.SnapshotSummary, progress io.Writer) (map[string]*snapshot.StreamSummary, error) {
+	return ensureSummaries(ctx, store, key, rows, progress, false)
+}
+
+func EnsureSummariesNoPersist(ctx context.Context, store *history.Store, key history.SnapshotKey, rows []history.SnapshotSummary, progress io.Writer) (map[string]*snapshot.StreamSummary, error) {
+	return ensureSummaries(ctx, store, key, rows, progress, true)
+}
+
+func ensureSummaries(ctx context.Context, store *history.Store, key history.SnapshotKey, rows []history.SnapshotSummary, progress io.Writer, noPersist bool) (map[string]*snapshot.StreamSummary, error) {
 	if len(rows) == 0 {
 		return map[string]*snapshot.StreamSummary{}, nil
 	}
@@ -73,7 +82,7 @@ func EnsureSummaries(ctx context.Context, store *history.Store, key history.Snap
 	if progress == nil {
 		progress = io.Discard
 	}
-	_, sums, err := computeSummaries(ctx, store, key, Options{Rows: visible, BestEffort: true}, progress)
+	_, sums, err := computeSummaries(ctx, store, key, Options{Rows: visible, BestEffort: true, NoPersist: noPersist}, progress)
 	return sums, err
 }
 
@@ -155,7 +164,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 	if verbose {
 		fmt.Fprintf(progress, "Summarizing %s/%s:\n", key.ProjectID, key.DatabaseID)
 	}
-	persist := cacheLoaded && store.Compat() != history.CompatNewer
+	persist := cacheLoaded && store.Compat() != history.CompatNewer && !opts.NoPersist
 	for _, plan := range plans {
 		chain, want := plan.chain, plan.want
 		// payloads are decoded only for a candidate or for the baseline of one:

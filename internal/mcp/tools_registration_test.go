@@ -129,6 +129,8 @@ func TestToolsRegistration_OutputSchemas(t *testing.T) {
 		"detect":          true,
 		"lint_schema":     true,
 		"snapshot_diff":   true,
+		"snapshot_log":    true,
+		"snapshot_nodes":  true,
 	}
 
 	seen := map[string]bool{}
@@ -215,6 +217,8 @@ func TestToolsRegistration_OfflineToolSurface(t *testing.T) {
 		"detect":          true,
 		"advise":          true,
 		"snapshot_diff":   true,
+		"snapshot_log":    true,
+		"snapshot_nodes":  true,
 	}
 	got := map[string]bool{}
 	for _, tool := range list.Tools {

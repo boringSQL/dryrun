@@ -54,7 +54,7 @@ func TestTheSelectionNoteOnlyNamesToolsThatAreServed(t *testing.T) {
 func TestNoSelectionNoteWithoutAHistoryStore(t *testing.T) {
 	srv := NewOfflineServer(minimalSnapshot(), lint.DefaultConfig())
 	got := srv.Instructions()
-	for _, tool := range []string{"snapshot_diff", "list_top_queries", "_meta.history", "last_attempt"} {
+	for _, tool := range []string{"snapshot_diff", "list_top_queries", "snapshot_log", "snapshot_nodes", "_meta.history", "last_attempt"} {
 		if strings.Contains(got, tool) {
 			t.Errorf("offline instructions name %s, which that surface does not serve:\n%s", tool, got)
 		}
@@ -67,7 +67,7 @@ func TestInstructionsCarryTheSelectionNoteWithHistory(t *testing.T) {
 	hist := historyStore(t)
 	srv := serverWithHistory(t, minimalSnapshot(), hist)
 	got := srv.Instructions()
-	for _, want := range []string{"snapshot_diff", "list_top_queries", "_meta.history", "last_attempt"} {
+	for _, want := range []string{"snapshot_diff", "list_top_queries", "snapshot_log", "snapshot_nodes", "_meta.history", "last_attempt"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions do not name %s:\n%s", want, got)
 		}
@@ -84,6 +84,8 @@ func TestEverySchemaEmbeddingTheFieldDocStillParses(t *testing.T) {
 		"lint_schema":     lintSchemaOutputSchema,
 		"check_migration": checkMigrationOutputSchema,
 		"snapshot_diff":   snapshotDiffOutputSchema,
+		"snapshot_log":    snapshotLogOutputSchema,
+		"snapshot_nodes":  snapshotNodesOutputSchema,
 	}
 	for name, raw := range schemas {
 		if !json.Valid(raw) {

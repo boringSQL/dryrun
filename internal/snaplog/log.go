@@ -5,6 +5,8 @@ package snaplog
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"time"
@@ -19,30 +21,31 @@ const (
 	// capture --all is sequential; a big-stats replica lands ~80s after the primary
 	captureGap      = 2 * time.Minute
 	DefaultLogLimit = 20
-	NodeStaleAfter  = 7 * 24 * time.Hour
+	nodeStaleAfter  = 7 * 24 * time.Hour
 )
 
 type (
 	Version struct {
-		Row      history.SnapshotSummary `json:"row"`
-		Ref      int                     `json:"ref"` // latest~Ref: offset in the unfiltered schema list
-		Lived    time.Duration           `json:"lived_ns"`
-		Oldest   bool                    `json:"oldest"`  // no parent kept: first capture, or pruned
-		Context  bool                    `json:"context"` // kept only by a capture inside --since; the version predates it
-		Delta    *diff.SchemaDelta       `json:"delta,omitempty"`
-		DiffErr  error                   `json:"-"`
-		Captures []Capture               `json:"captures"`
+		Row          history.SnapshotSummary
+		Ref          int // latest~Ref: offset in the unfiltered schema list
+		Lived        time.Duration
+		Oldest       bool // no parent kept: first capture, or pruned
+		Context      bool // kept only by a capture inside --since; the version predates it
+		Delta        *diff.SchemaDelta
+		DiffErr      error
+		DeltaOmitted bool
+		Captures     []Capture
 	}
 
 	Capture struct {
-		At        time.Time                 `json:"at"`
-		Nodes     []CaptureNode             `json:"nodes,omitempty"`
-		Summaries []*snapshot.StreamSummary `json:"summaries,omitempty"`
+		At        time.Time
+		Nodes     []CaptureNode
+		Summaries []*snapshot.StreamSummary
 	}
 
 	CaptureNode struct {
-		Name   string        `json:"name"`
-		Offset time.Duration `json:"offset_ns"`
+		Name   string
+		Offset time.Duration
 	}
 
 	Log struct {
@@ -56,14 +59,69 @@ type (
 		Kind          string
 		Node          string
 		Limit         int
+		Offset        int
 		Table         string
 		SkipSummaries bool // --oneline renders schema deltas only
+		NoPersist     bool // read-only callers keep missing summaries in memory
 	}
 )
+
+func RefName(ref int) string {
+	if ref == 0 {
+		return "latest"
+	}
+	return fmt.Sprintf("latest~%d", ref)
+}
+
+func (n CaptureNode) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Name          string  `json:"name"`
+		OffsetSeconds float64 `json:"offset_seconds,omitempty"`
+	}{n.Name, n.Offset.Seconds()})
+}
+
+func (c Capture) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		At        string                    `json:"at"`
+		Nodes     []CaptureNode             `json:"nodes,omitempty"`
+		Summaries []*snapshot.StreamSummary `json:"summaries,omitempty"`
+	}{c.At.UTC().Format(time.RFC3339), c.Nodes, c.Summaries})
+}
+
+func (v Version) MarshalJSON() ([]byte, error) {
+	captures := v.Captures
+	if captures == nil {
+		captures = []Capture{}
+	}
+	out := struct {
+		Hash         string            `json:"hash"`
+		RefName      string            `json:"ref_name"`
+		TakenAt      string            `json:"taken_at"`
+		LivedSeconds float64           `json:"lived_seconds,omitempty"`
+		Oldest       bool              `json:"oldest,omitempty"`
+		Context      bool              `json:"context,omitempty"`
+		Delta        *diff.SchemaDelta `json:"delta,omitempty"`
+		DeltaOmitted bool              `json:"delta_omitted,omitempty"`
+		DiffError    string            `json:"diff_error,omitempty"`
+		Captures     []Capture         `json:"captures"`
+	}{
+		Hash: v.Row.ContentHash, RefName: RefName(v.Ref),
+		TakenAt:      v.Row.Timestamp.UTC().Format(time.RFC3339),
+		LivedSeconds: v.Lived.Seconds(), Oldest: v.Oldest, Context: v.Context,
+		Delta: v.Delta, DeltaOmitted: v.DeltaOmitted, Captures: captures,
+	}
+	if v.DiffErr != nil {
+		out.DiffError = v.DiffErr.Error()
+	}
+	return json.Marshal(out)
+}
 
 // An unmatched --node/--kind returns an empty log so the caller prints "matched
 // nothing" rather than a log of empty versions.
 func BuildLog(ctx context.Context, store *history.Store, key history.SnapshotKey, f Filter, progress io.Writer) (Log, error) {
+	if f.Kind == "schema" && f.Node != "" {
+		return Log{}, nil
+	}
 	rows, err := store.ListSchema(ctx, key, history.TimeRange{})
 	if err != nil {
 		return Log{}, err
@@ -112,9 +170,16 @@ func BuildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 		lg.Versions = filterTable(lg.Versions, f.Table)
 		orphans = nil
 	}
-	if f.Limit > 0 && len(lg.Versions) > f.Limit {
-		lg.Older = len(lg.Versions) - f.Limit
-		lg.Versions = lg.Versions[:f.Limit]
+	total := len(lg.Versions)
+	start := min(max(f.Offset, 0), total)
+	end := total
+	if f.Limit > 0 {
+		end = min(start+f.Limit, total)
+	}
+	lg.Older = total - end
+	lg.Versions = lg.Versions[start:end]
+	if offset := f.Offset; offset > 0 {
+		orphans = nil
 	}
 	if !f.SkipSummaries {
 		var visible []history.SnapshotSummary
@@ -122,7 +187,15 @@ func BuildLog(ctx context.Context, store *history.Store, key history.SnapshotKey
 			visible = append(visible, perVersion[v.Ref]...)
 		}
 		visible = append(visible, orphans...)
-		sums, err := EnsureSummaries(ctx, store, key, visible, progress)
+		var (
+			sums map[string]*snapshot.StreamSummary
+			err  error
+		)
+		if f.NoPersist {
+			sums, err = EnsureSummariesNoPersist(ctx, store, key, visible, progress)
+		} else {
+			sums, err = EnsureSummaries(ctx, store, key, visible, progress)
+		}
 		if err != nil {
 			return Log{}, err
 		}

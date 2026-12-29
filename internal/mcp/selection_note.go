@@ -17,7 +17,7 @@ func selectionNote(hasHistory bool) string {
 	if !hasHistory {
 		return ""
 	}
-	return "When the question is about change over time rather than the current schema, reach for the history tools first: `snapshot_diff` differences two captures — schema DDL, planner sizing, activity, and per-shape query deltas over the same window. `list_top_queries` ranks the captured pg_stat_statements shapes, cumulative since their last reset rather than over a window. How much history is held is in _meta.history, as counts and spans only; `dryrun snapshot list` and `dryrun snapshot nodes` print it per node, with roles and staleness the field does not carry, and are what to run when it is absent.\n\n"
+	return "When the question is about change over time rather than the current schema, reach for the history tools first: `snapshot_log` lists the schema versions and the captures taken under each, and `snapshot_nodes` lists the nodes captured with their roles, members, staleness and warnings. `snapshot_diff` differences two captures — schema DDL, planner sizing, activity, and per-shape query deltas over the same window. `list_top_queries` ranks the captured pg_stat_statements shapes, cumulative since their last reset rather than over a window. How much history is held is in _meta.history, as counts and spans only; `snapshot_log` and `snapshot_nodes` give the per-version and per-node view.\n\n"
 }
 
 // The field's semantics, beside the other _meta fields rather than in the

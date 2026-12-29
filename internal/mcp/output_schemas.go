@@ -197,4 +197,30 @@ var (
 		},
 		"additionalProperties": true
 	}`)
+
+	snapshotLogOutputSchema = json.RawMessage(`{
+		"type": "object",
+		"description": "Schema versions newest first, each with hash, latest~N ref_name, taken_at, lived_seconds, optional delta against its predecessor (absent when oldest or delta_omitted), and the captures clustered under it (at, nodes with offset_seconds, summaries computed on demand without writing history). older counts matching versions beyond this page; truncated_by is limit or bytes with limit_applied; orphans are captures bound to no stored schema and appear on the first page only. Empty versions means no matching schema versions; orphans may still be present when schemas were pruned.",
+		"properties": {
+			"versions": {"type": "array"},
+			"orphans": {"type": "array"},
+			"older": {"type": "integer"},
+			"truncated_by": {"type": "string"},
+			"limit_applied": {"type": "integer"},
+			` + metaProperty + `
+		},
+		"additionalProperties": true
+	}`)
+
+	snapshotNodesOutputSchema = json.RawMessage(`{
+		"type": "object",
+		"description": "Node inventory from local history: nodes and count, each with label, role (unknown when unrecorded), pg_version, streams, last_capture (empty when corrupt/unknown), activity_rows, query_rows, members/fingerprinted_rows (fingerprinted_rows=0 means members is unknown; 1 is a provisional single sighting), oscillating, pool, regressions, orphan_rows, corrupt_rows, role_flipped and stale; warnings lists the anomalies the CLI prints beside the table.",
+		"properties": {
+			"nodes": {"type": "array"},
+			"count": {"type": "integer"},
+			"warnings": {"type": "array"},
+			` + metaProperty + `
+		},
+		"additionalProperties": true
+	}`)
 )

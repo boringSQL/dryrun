@@ -51,7 +51,7 @@ func NodeWarnings(nodes []history.NodeSummary, now time.Time) []string {
 }
 
 func IsStale(n history.NodeSummary, now time.Time) bool {
-	return !n.LastCapture.IsZero() && now.Sub(n.LastCapture) > NodeStaleAfter
+	return !n.LastCapture.IsZero() && now.Sub(n.LastCapture) > nodeStaleAfter
 }
 
 // " (2026-07-27 .. 2026-07-31)", or a single date when the falls are on one day.

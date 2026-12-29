@@ -53,7 +53,9 @@ func TestRegisterOffline_ExactSubset(t *testing.T) {
 	}
 
 	forbidden := map[string]bool{
-		"snapshot_diff": true,
+		"snapshot_diff":  true,
+		"snapshot_log":   true,
+		"snapshot_nodes": true,
 	}
 	for _, name := range got {
 		if forbidden[name] {

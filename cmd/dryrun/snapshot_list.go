@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/boringsql/dryrun/internal/history"
+	"github.com/boringsql/dryrun/internal/snaplog"
 	"github.com/boringsql/dryrun/pkg/snapshot"
 )
 
@@ -199,14 +200,5 @@ func emptyListMessage(node, kind, since, table string) string {
 // Kinds are (tag, node label) pairs, so a node filter only applies to the
 // per-node kinds; schema and planner are project-wide and drop out.
 func kindMatches(k history.SnapshotKind, kind, node string) bool {
-	if kind != "" {
-		want, err := history.ParseKindTag(kind)
-		if err != nil || k.Tag != want {
-			return false
-		}
-	}
-	if node != "" && k.NodeLabel != node {
-		return false
-	}
-	return true
+	return snaplog.KindMatches(k, kind, node)
 }
