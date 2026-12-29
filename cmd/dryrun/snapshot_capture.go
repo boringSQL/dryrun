@@ -128,7 +128,7 @@ fail.`,
 				cmd.SilenceUsage = true
 				// resolve masking before touching any node: require_masks fails
 				// the whole capture, so find out now
-				if _, err := buildMasker(key); err != nil {
+				if _, err := buildMasker(cmd.Context(), key); err != nil {
 					return err
 				}
 				// same for a bad row cap: fails every node
@@ -156,7 +156,7 @@ fail.`,
 
 			// same policy resolution `snapshot capture` uses, including
 			// require_masks; planner rows are pushed, so this is not optional
-			policy, err := buildMasker(key)
+			policy, err := buildMasker(cmd.Context(), key)
 			if err != nil {
 				return err
 			}

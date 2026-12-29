@@ -265,7 +265,7 @@ func initCmd() *cobra.Command {
 			defer store.Close()
 
 			key := resolveSnapshotKey()
-			policy, err := buildMasker(key)
+			policy, err := buildMasker(cmd.Context(), key)
 			if err != nil {
 				return err
 			}
@@ -285,14 +285,16 @@ func initCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&allowReplica, "allow-replica", false, "permit capture on a standby (activity stats only)")
 	cmd.Flags().BoolVar(&force, "force", false, "capture even if the cluster/database identity differs from this project's history")
 	cmd.Flags().StringVar(&source, "source", "", "node label for activity stats (default: the server's cluster_name, else its address)")
-	cmd.Flags().StringVar(&flagMasksFile, "masks-file", "", "path to data-masking-policy.yml")
+	cmd.Flags().StringVar(&flagMasksFile, "masks-file", "", "path or gs:// / s3:// URI to data-masking-policy.yml")
 	cmd.Flags().StringSliceVar(&flagMaskPolicy, "mask-policy", nil, "masking policy name (repeatable, comma-separated)")
 	cmd.Flags().BoolVar(&flagNoMasks, "no-masks", false, "disable planner-stats masking (raw stats land in history.db)")
 	return cmd
 }
 
+const maxMasksFileBytes = 1 << 20
+
 // Profile resolved by name only; flagDB must not displace masks_file
-func buildMasker(key history.SnapshotKey) (*masking.Policy, error) {
+func buildMasker(ctx context.Context, key history.SnapshotKey) (*masking.Policy, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		slog.Warn("masker: getwd failed, profile auto-discovery disabled", "error", err)
@@ -319,7 +321,7 @@ func buildMasker(key history.SnapshotKey) (*masking.Policy, error) {
 	if requireMasks && flagNoMasks {
 		return nil, fmt.Errorf("require_masks=true in dryrun.toml; --no-masks is not allowed")
 	}
-	p, err := res.Load()
+	ref, policies, err := res.Resolve()
 	if errors.Is(err, masking.ErrNoMasksFile) {
 		if requireMasks {
 			return nil, fmt.Errorf("require_masks=true in dryrun.toml; data-masking-policy.yml must exist (pass --masks-file=PATH or set masks_file in the profile)")
@@ -327,7 +329,24 @@ func buildMasker(key history.SnapshotKey) (*masking.Policy, error) {
 		slog.Warn("no data-masking-policy.yml resolved; capturing without masking (set masks_file in the profile, pass --masks-file=PATH, or set require_masks=true to enforce)")
 		return nil, nil
 	}
-	return p, err
+	if err != nil || ref == "" {
+		return nil, err
+	}
+	if !masking.IsURI(ref) {
+		return masking.Load(ref, string(key.DatabaseID), policies)
+	}
+	offline, err := offlineMode()
+	if err != nil {
+		return nil, err
+	}
+	if offline {
+		return nil, offlineRefusal("fetching masking policy")
+	}
+	data, err := history.FetchObject(ctx, ref, history.S3Options{}, maxMasksFileBytes)
+	if err != nil {
+		return nil, fmt.Errorf("fetch masks file: %w", err)
+	}
+	return masking.Parse(data, ref, string(key.DatabaseID), policies)
 }
 
 type initOptions struct {

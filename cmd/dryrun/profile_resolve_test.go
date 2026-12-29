@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -198,7 +199,7 @@ db_url = "postgres://dev/x"
 
 	flagProfile = "dev"
 	flagNoMasks = true
-	p, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	p, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
 	if err != nil {
 		t.Fatalf("--no-masks should not error: %v", err)
 	}
@@ -226,7 +227,7 @@ db_url = "postgres://dev/x"
 	withCWD(t, dir)
 
 	flagProfile = "dev"
-	m, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	m, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
 	if err != nil {
 		t.Fatalf("buildMasker: %v", err)
 	}
@@ -249,7 +250,7 @@ db_url = "postgres://dev/x"
 	withCWD(t, dir)
 
 	flagProfile = "dev"
-	p, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	p, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
 	if err != nil {
 		t.Fatalf("no-file + no-require should not error: %v", err)
 	}
@@ -285,7 +286,7 @@ masks_file = "profile-masks.yml"
 
 	flagProfile = "dev"
 	flagMasksFile = cliPath
-	m, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	m, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
 	if err != nil {
 		t.Fatalf("buildMasker: %v", err)
 	}
@@ -328,7 +329,7 @@ database_id = "db_b"
 `)
 	withCWD(t, dir)
 
-	mA, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "db_a"})
+	mA, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "db_a"})
 	if err != nil {
 		t.Fatalf("buildMasker(db_a): %v", err)
 	}
@@ -340,7 +341,7 @@ database_id = "db_b"
 		t.Error("db_a key must not see db_b's columns")
 	}
 
-	mB, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "db_b"})
+	mB, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "db_b"})
 	if err != nil {
 		t.Fatalf("buildMasker(db_b): %v", err)
 	}
@@ -386,7 +387,7 @@ masks_file = "profile-masks.yml"
 	flagDB = "postgres://override/x"
 	flagProfile = "prod"
 
-	m, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "prod"})
+	m, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "prod"})
 	if err != nil {
 		t.Fatalf("buildMasker: %v", err)
 	}
@@ -459,7 +460,7 @@ db_url = "postgres://dev/x"
 
 	flagProfile = "dev"
 	flagNoMasks = true
-	_, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	_, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
 	if err == nil {
 		t.Fatal("require_masks=true must refuse --no-masks")
 	}
@@ -481,7 +482,7 @@ db_url = "postgres://dev/x"
 	withCWD(t, dir)
 
 	flagProfile = "dev"
-	_, err := buildMasker(history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	_, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
 	if err == nil {
 		t.Fatal("require_masks=true must refuse missing masks file")
 	}

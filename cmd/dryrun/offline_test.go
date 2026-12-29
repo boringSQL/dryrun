@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/boringsql/dryrun/internal/history"
 )
 
 func TestOfflineMode(t *testing.T) {
@@ -99,6 +101,50 @@ func TestOfflineRefusesRemoteStores(t *testing.T) {
 			t.Fatalf("err = %v, want OCI offline refusal", err)
 		}
 	})
+}
+
+func TestOfflineRefusesRemoteMasksFile(t *testing.T) {
+	resetFlags(t)
+	dir := writeTOML(t, t.TempDir(), `
+[profiles.dev]
+db_url = "postgres://dev/x"
+masks_file = "gs://bucket/policy.yml"
+`)
+	withCWD(t, dir)
+	flagProfile = "dev"
+	t.Setenv("DRYRUN_OFFLINE", "1")
+
+	_, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	if err == nil || !strings.Contains(err.Error(), "masking policy") || !strings.Contains(err.Error(), "offline mode") {
+		t.Fatalf("err = %v, want offline refusal for masking policy", err)
+	}
+}
+
+func TestOfflineAllowsLocalMasksFile(t *testing.T) {
+	resetFlags(t)
+	dir := t.TempDir()
+	writeMasks(t, dir, "data-masking-policy.yml", `version: 1
+databases:
+  dev:
+    columns:
+      users.email: { expr: "x", tags: [pii] }
+`)
+	writeTOML(t, dir, `
+[profiles.dev]
+db_url = "postgres://dev/x"
+masks_file = "data-masking-policy.yml"
+`)
+	withCWD(t, dir)
+	flagProfile = "dev"
+	t.Setenv("DRYRUN_OFFLINE", "1")
+
+	m, err := buildMasker(context.Background(), history.SnapshotKey{ProjectID: "demo", DatabaseID: "dev"})
+	if err != nil {
+		t.Fatalf("local masks_file should work offline: %v", err)
+	}
+	if !m.IsSensitive("public", "users", "email") {
+		t.Error("local policy should mark users.email sensitive")
+	}
 }
 
 func TestOfflineAllowsLocalStore(t *testing.T) {
