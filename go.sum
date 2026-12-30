@@ -38,6 +38,8 @@ github.com/aws/aws-sdk-go-v2/service/sts v1.51.9 h1:soG/8YBczEJwckK+e4HLt0Rzfkvo
 github.com/aws/aws-sdk-go-v2/service/sts v1.51.9/go.mod h1:We33qfrD3dQRAetZ+9qUH9w+ZjL1gwP2Qvp1YqQDdsk=
 github.com/aws/smithy-go v1.28.8 h1:aEmdAq7gVCoGCnvf1NnELlu3I6D/nhqrC321FyFiQkQ=
 github.com/aws/smithy-go v1.28.8/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
+github.com/boringsql/fixturize v0.8.0 h1:dp8fecUKANeyQaHaWhAUQMTzYuNhxo+Zry+mKfWTZ/E=
+github.com/boringsql/fixturize v0.8.0/go.mod h1:ACmNFJBq7a9yar4GYkNBh8sRWDBew/85BYdZCFfS6Vs=
 github.com/boringsql/qshape v0.4.2 h1:TSUe8VFBaIDey3HHkNojk5LcpeOM4xqAWUVP9cmldVo=
 github.com/boringsql/qshape v0.4.2/go.mod h1:Kz+WaTiP8nthD18z33IdgIrdCr1YwJuf8OzGQDtZSXw=
 github.com/boringsql/queries v1.6.5 h1:zMr7GDU6jHFTDa5U7zWrYI0KL4l0sKrEarY7gFacD54=
