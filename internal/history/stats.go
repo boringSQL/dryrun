@@ -298,7 +298,7 @@ func (s *Store) PreviousQueryStats(ctx context.Context, key SnapshotKey) ([]sche
 		return nil, err
 	}
 	// close now: the pool pass below queries again and would hold this connection
-	rows.Close()
+	_ = rows.Close()
 	return s.previousWithinMember(ctx, key, out)
 }
 

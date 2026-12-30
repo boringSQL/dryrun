@@ -1,0 +1,43 @@
+# Security-focused lint gate (see PLAN-security.md).
+#
+# Test files are exempt: fixtures freely use temp paths, permissive modes and
+# generated SQL. Suppressions below are project-wide triage decisions for the
+# initial gosec run; each records why the rule is not a finding here.
+version: "2"
+
+run:
+  tests: false
+
+linters:
+  default: none
+  enable:
+    - gosec
+    - govet
+    - staticcheck
+  settings:
+    gosec:
+      excludes:
+        # PostgreSQL OIDs are unsigned 32-bit values; pgx scans them into int32
+        # and the conversion back to uint32 is exact (catalog OIDs never set the sign bit).
+        - G115
+        # SQL is assembled from constant internal table/column names; all
+        # user-controlled values are bound parameters.
+        - G202
+        # Config and history paths are user-owned local paths, not secrets;
+        # 0755 directories and 0644 files are intentional so other tooling can read them.
+        - G301
+        - G306
+        # Paths come from CLI flags, config files and the .dryrun layout by design.
+        - G304
+        # Config writes target the path the user asked to edit; traversal is the
+        # feature, scoped to their own machine.
+        - G703
+        # The capture lock file holds only pid and timestamp, not secrets.
+        - G302
+        # Subprocesses are intentional: the pager from PAGER and gcloud for GCS auth.
+        - G204
+        # math/rand only jitters retry backoff; no tokens or keys are generated here.
+        - G404
+        # slog values are quoted/escaped by the handler; the warning string is
+        # a local database notice, not log-framing input.
+        - G706

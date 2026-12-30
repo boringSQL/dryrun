@@ -51,7 +51,7 @@ passed=0
 failed_list=()
 
 for s in scenarios/$filter; do
-    [ -f "$s" ] || continue
+    [[ -f "$s" ]] || continue
     if grep -q '^# NATIVE: skip' "$s"; then
         echo "# skipped (native): $(basename "$s")"
         continue
@@ -67,7 +67,7 @@ done
 echo
 echo "1..$total"
 echo "passed: $passed / $total"
-if [ "${#failed_list[@]}" -gt 0 ]; then
+if [[ "${#failed_list[@]}" -gt 0 ]]; then
     echo "failed:"
     printf '  - %s\n' "${failed_list[@]}"
     exit 1

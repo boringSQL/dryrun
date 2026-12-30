@@ -73,7 +73,7 @@ func resolveColumnType(col *pg_query.ColumnRef, parsed *ParsedQuery, snap *schem
 		if ref.Schema == nil && slices.Contains(parsed.Info.cteNames, ref.Name) {
 			continue
 		}
-		if len(parts) == 2 && !((ref.Alias != nil && *ref.Alias == parts[0]) || ref.Name == parts[0]) {
+		if len(parts) == 2 && (ref.Alias == nil || *ref.Alias != parts[0]) && ref.Name != parts[0] {
 			continue
 		}
 		schemaName := "public"

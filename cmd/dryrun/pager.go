@@ -61,7 +61,7 @@ func runPaged(out, errw io.Writer, pager string, render func(io.Writer)) {
 	}
 
 	render(pipe)
-	pipe.Close()
+	_ = pipe.Close()
 	// a q'd pager breaks the pipe; renders ignore writes to it, and the exit
 	// status is the terminal user's, not ours
 	_ = cmd.Wait()

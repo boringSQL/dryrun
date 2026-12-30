@@ -668,8 +668,7 @@ func analyzeCreateTable(stmt *pg_query.CreateStmt, a *schema.AnnotatedSchema, ca
 	}
 	tableName := relationName(rel)
 	const rec = "Creates an empty table -- metadata-only, no data movement. Inline PRIMARY KEY/UNIQUE build empty indexes immediately."
-	var inlineFK []string
-	inlineFK = referencedTables(stmt)
+	inlineFK := referencedTables(stmt)
 	note := ""
 	if len(inlineFK) > 0 {
 		note = fmt.Sprintf("Inline foreign key references %s: a brief SHARE ROW EXCLUSIVE lock is taken there to install the FK triggers.", strings.Join(inlineFK, ", "))

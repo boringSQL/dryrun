@@ -364,7 +364,7 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 			st sql.NullString
 		)
 		if err := rows.Scan(&id, &st); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if !st.Valid {
@@ -382,10 +382,10 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	out := make([]schema.ActivityStatsSnapshot, 0, len(ids))
 	for _, id := range ids {

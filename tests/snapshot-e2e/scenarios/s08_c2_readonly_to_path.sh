@@ -20,7 +20,7 @@ sleep 1
 ws_run devA dryrun-new snapshot take --db "$PG_A_URL" >/dev/null 2>&1
 push_out="$(ws_run devA dryrun-new snapshot push --to-path "$SHARED_DIR" --db "$PG_A_URL" 2>&1)"
 push_rc=$?
-if [ "$push_rc" -eq 0 ]; then
+if [[ "$push_rc" -eq 0 ]]; then
     fail "push to read-only dir SUCCEEDED (exit 0); should have errored"
 fi
 assert_contains "$push_out" "error" "error message present"
@@ -28,7 +28,7 @@ assert_contains "$push_out" "error" "error message present"
 # Pull from the read-only dir must still work.
 pull_out="$(ws_run devB dryrun-new snapshot pull --from-path "$SHARED_DIR" --db "$PG_A_URL" 2>&1)"
 pull_rc=$?
-[ "$pull_rc" -eq 0 ] || fail "pull from read-only dir failed: $pull_out"
+[[ "$pull_rc" -eq 0 ]] || fail "pull from read-only dir failed: $pull_out"
 
 chmod -R u+w "$SHARED_DIR"   # cleanup so reset_shared can wipe next run
 ok

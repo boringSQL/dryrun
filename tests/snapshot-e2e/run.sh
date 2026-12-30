@@ -10,7 +10,7 @@ passed=0
 failed_list=()
 
 for s in "$SCENARIOS_DIR"/$filter; do
-    [ -f "$s" ] || continue
+    [[ -f "$s" ]] || continue
     total=$((total+1))
     name="$(basename "$s")"
     if bash -c ". $LIB; . $s"; then
@@ -23,7 +23,7 @@ done
 echo
 echo "1..$total"
 echo "passed: $passed / $total"
-if [ "${#failed_list[@]}" -gt 0 ]; then
+if [[ "${#failed_list[@]}" -gt 0 ]]; then
     echo "failed:"
     printf '  - %s\n' "${failed_list[@]}"
     exit 1

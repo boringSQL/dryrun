@@ -119,7 +119,7 @@ func (s *bundleStore) putSchema(ctx context.Context, key SnapshotKey, snap *sche
 	// the hash; missing edges may fill at the same instant
 	at := existing.schemaPayloadTime()
 	fill := incoming.DependenciesHash != "" && existing.Schema.DependenciesHash == ""
-	if !incoming.Timestamp.After(at) && !(fill && !incoming.Timestamp.Before(at)) {
+	if !incoming.Timestamp.After(at) && (!fill || incoming.Timestamp.Before(at)) {
 		return PutDeduped, nil
 	}
 	// overwrite the same versioned bundle, not a new twin

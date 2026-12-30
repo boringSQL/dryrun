@@ -82,11 +82,11 @@ func Open(path string) (*Store, error) {
 	// old rust db: refuse before migrate() can bolt columns onto a schema we don't own
 	foreign, err := isForeignStore(db)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	if foreign {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("history db %s was created by an older dryrun and cannot be read; "+
 			"move it aside and re-run 'dryrun init' or 'dryrun snapshot pull'", path)
 	}
@@ -95,7 +95,7 @@ func Open(path string) (*Store, error) {
 	journal := enableWAL(db)
 
 	if err := s.migrate(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	s.compat = stampVersion(db)

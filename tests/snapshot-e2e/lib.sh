@@ -14,7 +14,7 @@ scenario() {
 }
 
 ok() {
-    if [ "$SCENARIO_FAILED" -eq 0 ]; then
+    if [[ "$SCENARIO_FAILED" -eq 0 ]]; then
         echo "ok - $SCENARIO_NAME"
     else
         echo "not ok - $SCENARIO_NAME"
@@ -77,7 +77,7 @@ reset_db() {
 
 assert_eq() {
     local got="$1" want="$2" msg="${3:-assert_eq}"
-    if [ "$got" != "$want" ]; then
+    if [[ "$got" != "$want" ]]; then
         fail "$msg: got=[$got] want=[$want]"
     fi
 }
@@ -99,14 +99,14 @@ assert_jq() {
 }
 
 assert_file_exists() {
-    [ -f "$1" ] || fail "expected file: $1"
+    [[ -f "$1" ]] || fail "expected file: $1"
 }
 
 assert_no_tmp_files() {
     local dir="$1"
     local found
     found="$(find "$dir" -name '*.tmp' 2>/dev/null | head -n 1)"
-    [ -z "$found" ] || fail "stray .tmp file: $found"
+    [[ -z "$found" ]] || fail "stray .tmp file: $found"
 }
 
 # Verify filename hash equals recomputed content_hash for every snapshot

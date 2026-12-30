@@ -580,7 +580,7 @@ func persistStreams(ctx context.Context, store captureStore, key history.Snapsho
 			done = append(done, fmt.Sprintf("%s=%d", r.stream, n))
 		}
 		// a skipped project-scoped stream must not satisfy the fleet's clock
-		if !(r.unavailable && history.StreamIsProjectScoped(r.stream)) {
+		if !r.unavailable || !history.StreamIsProjectScoped(r.stream) {
 			markCaptureAttempt(ctx, store, key, t.Label, r.stream)
 		}
 	}
@@ -804,17 +804,17 @@ func tryLock(path string) (func(), bool, error) {
 	}
 	token := fmt.Sprintf("%d %s", os.Getpid(), time.Now().UTC().Format(time.RFC3339Nano))
 	if _, err := fmt.Fprintln(f, token); err != nil {
-		f.Close()
-		os.Remove(path)
+		_ = f.Close()
+		_ = os.Remove(path)
 		return nil, false, err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(path)
+		_ = os.Remove(path)
 		return nil, false, err
 	}
 	return func() {
 		if got, rerr := os.ReadFile(path); rerr == nil && strings.TrimSpace(string(got)) == token {
-			os.Remove(path)
+			_ = os.Remove(path)
 		}
 	}, true, nil
 }

@@ -11,7 +11,7 @@ ws_run devA dryrun-new snapshot take --db "$PG_A_URL"
 ws_run devA dryrun-new snapshot push --to-path "$SHARED_DIR" --db "$PG_A_URL"
 
 target="$(find "$SHARED_DIR" -name '*.json.zst' -type f | head -n 1)"
-[ -n "$target" ] || { fail "no pushed snapshot found"; ok; return; }
+[[ -n "$target" ]] || { fail "no pushed snapshot found"; ok; return; }
 
 # Flip one byte in the middle of the file (zstd payload).
 size=$(stat -c%s "$target")

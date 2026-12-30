@@ -175,7 +175,7 @@ func computeSummaries(ctx context.Context, store *history.Store, key history.Sna
 			if err := ctx.Err(); err != nil {
 				return out, sums, err
 			}
-			if !want[i] && !(chain.needsBaseline && i+1 < len(want) && want[i+1]) {
+			if !want[i] && (!chain.needsBaseline || i+1 >= len(want) || !want[i+1]) {
 				continue
 			}
 			cur, err := summarizePayload(ctx, store, key, chain.kind, row)

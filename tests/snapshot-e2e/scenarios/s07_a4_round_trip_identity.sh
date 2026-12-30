@@ -12,7 +12,7 @@ ws_run devA dryrun-new snapshot take --db "$PG_A_URL" >/dev/null 2>&1
 ws_run devA dryrun-new snapshot push --to-path "$SHARED_DIR" --db "$PG_A_URL" >/dev/null 2>&1
 original_hash="$(find "$SHARED_DIR" -name '*.json.zst' -type f \
     | sed -E 's|.*-([0-9a-f]{64})\.json\.zst$|\1|' | head -1)"
-[ -n "$original_hash" ] || fail "no pushed file"
+[[ -n "$original_hash" ]] || fail "no pushed file"
 
 # Wipe local history; pull must recover it from /shared.
 rm -f "$WORKSTATIONS_DIR/devA/.dryrun/history.db"*
