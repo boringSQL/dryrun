@@ -159,7 +159,7 @@ jobs:
           annotations: |
             org.opencontainers.image.description=PostgreSQL schema intelligence
       # smoke before push
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: dist
           file: Dockerfile
@@ -169,7 +169,7 @@ jobs:
       - name: Smoke test
         run: docker run --rm dryrun:smoke version
       # no RUN steps -> no qemu needed
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: dist
           file: Dockerfile
