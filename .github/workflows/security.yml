@@ -19,10 +19,12 @@ jobs:
           go-version-file: go.mod
       # Source mode: binaries ship stripped (-s -w), where binary mode degrades
       # to module-level matching and loses call-graph precision.
+      # Exact module version is verified against the checksum DB; Go has no
+      # lockfile-enforcing install command for tools (S8545 false positive).
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0  # NOSONAR(githubactions:S8545)
       - name: Run govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          "$(go env GOPATH)/bin/govulncheck" -mode=source ./...
+        run: '"$(go env GOPATH)/bin/govulncheck" -mode=source ./...'
 
   lint:
     runs-on: ubuntu-latest
@@ -32,10 +34,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0  # NOSONAR(githubactions:S8545)
       - name: Run golangci-lint
-        run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-          "$(go env GOPATH)/bin/golangci-lint" run ./...
+        run: '"$(go env GOPATH)/bin/golangci-lint" run ./...'
 
   # Enabled once the project exists on SonarQube Cloud: set SONAR_TOKEN as a
   # repo secret and SONAR_PROJECT_KEY + SONAR_ORGANIZATION as repo variables.
