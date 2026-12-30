@@ -13,8 +13,8 @@ require (
 	github.com/boringsql/queries v1.6.5
 	github.com/boringsql/stuntdb v0.1.0
 	github.com/jackc/pgx/v5 v5.10.0
-	github.com/klauspost/compress v1.18.6
-	github.com/mark3labs/mcp-go v0.54.1
+	github.com/klauspost/compress v1.21.0
+	github.com/mark3labs/mcp-go v1.10.0
 	github.com/mattn/go-isatty v0.0.22
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
@@ -22,10 +22,10 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	golang.org/x/oauth2 v0.36.0
-	golang.org/x/sync v0.21.0
+	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.11
 	modernc.org/sqlite v1.52.0
-	oras.land/oras-go/v2 v2.6.1
+	oras.land/oras-go/v2 v2.7.1
 )
 
 require (
@@ -58,7 +58,8 @@ require (
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/sys v0.46.0 // indirect
-	golang.org/x/text v0.38.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
+	golang.org/x/time v0.14.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	modernc.org/libc v1.73.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

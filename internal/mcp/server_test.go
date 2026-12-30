@@ -70,6 +70,11 @@ func serveOffline(t *testing.T, srv *Server) *client.Client {
 func callTool(t *testing.T, c *client.Client, name string, args map[string]any) string {
 	t.Helper()
 
+	// nil map as `any` marshals to "arguments": null, which schema validation rejects
+	if args == nil {
+		args = map[string]any{}
+	}
+
 	var req mcp.CallToolRequest
 	req.Params.Name = name
 	req.Params.Arguments = args

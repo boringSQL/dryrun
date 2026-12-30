@@ -179,6 +179,9 @@ func TestToolsRegistration_StructuredContentPresent(t *testing.T) {
 	for _, tc := range calls {
 		name, args := tc.name, tc.args
 		t.Run(name, func(t *testing.T) {
+			if args == nil {
+				args = map[string]any{}
+			}
 			var req mcp.CallToolRequest
 			req.Params.Name = tc.tool
 			req.Params.Arguments = args

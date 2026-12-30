@@ -41,6 +41,9 @@ func activityAt(at time.Time, label string) *schema.ActivityStatsSnapshot {
 // server validates the payload against the generated schema on the way out.
 func structuredMetaOf(t *testing.T, c *client.Client, name string, args map[string]any) map[string]any {
 	t.Helper()
+	if args == nil {
+		args = map[string]any{}
+	}
 	var req mcp.CallToolRequest
 	req.Params.Name = name
 	req.Params.Arguments = args
