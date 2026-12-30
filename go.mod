@@ -8,7 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.16
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.9
 	github.com/aws/smithy-go v1.28.8
-	github.com/boringsql/fixturize v0.7.0
+	github.com/boringsql/fixturize v0.8.0
 	github.com/boringsql/qshape v0.4.2
 	github.com/boringsql/queries v1.6.5
 	github.com/boringsql/stuntdb v0.1.0
@@ -64,3 +64,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+replace github.com/boringsql/fixturize => ../fixturize
