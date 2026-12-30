@@ -35,7 +35,7 @@ Once you have the snapshot, the CLI works offline:
 
 ### MCP server - give your AI assistant a schema brain
 
-The MCP server reads the same snapshot. It exposes 9 tools over stdio: schema exploration and search, query validation, plan analysis, migration checks, linting, vacuum health, and captured `pg_stat_statements` top queries. Your AI assistant understands your database while it writes SQL.
+The MCP server reads the same snapshot. It exposes 11 tools over stdio: schema exploration and search, query validation, plan analysis, migration checks, linting, vacuum health, captured `pg_stat_statements` top queries, the schema-version timeline, and the node inventory. Your AI assistant understands your database while it writes SQL.
 
 No database connection needed. The assistant never sees credentials.
 

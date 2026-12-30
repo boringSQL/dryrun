@@ -74,7 +74,7 @@ Install in Claude Code, it reads the newest snapshot from `.dryrun/history.db`:
 claude mcp add dryrun -- dryrun mcp-serve
 ```
 
-No DB credentials needed. Available tools: `find_objects`, `describe_table`, `validate_query`, `check_migration`, `lint_schema`, `detect`, `advise`, `snapshot_diff`, `list_top_queries`. `advise` reviews a plan you pass it as `plan_json` — a plan the user pasted or CI captured — so plan advice does not need credentials either.
+No DB credentials needed. Available tools: `find_objects`, `describe_table`, `validate_query`, `check_migration`, `lint_schema`, `detect`, `advise`, `snapshot_diff`, `list_top_queries`, `snapshot_log`, `snapshot_nodes`. `advise` reviews a plan you pass it as `plan_json` — a plan the user pasted or CI captured — so plan advice does not need credentials either.
 
 ---
 
