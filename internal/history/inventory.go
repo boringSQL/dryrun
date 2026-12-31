@@ -77,7 +77,7 @@ func (s *Store) Inventory(ctx context.Context, key SnapshotKey) ([]StreamSpan, e
 		if !ok {
 			return nil, fmt.Errorf("stream %q has no source table", stream)
 		}
-		span, err := s.streamSpan(ctx, key, stream, src.table, src.perNode)
+		span, err := s.streamSpan(ctx, key, stream, src.perNode)
 		if err != nil {
 			return nil, fmt.Errorf("inventory %s: %w", stream, err)
 		}
@@ -93,27 +93,14 @@ func (s *Store) Inventory(ctx context.Context, key SnapshotKey) ([]StreamSpan, e
 	return out, nil
 }
 
-// table is a caller-side literal, never user input.
-func (s *Store) streamSpan(ctx context.Context, key SnapshotKey, stream, table string, perNode bool) (StreamSpan, error) {
-	nodes := "0"
-	if perNode {
-		nodes = "COUNT(DISTINCT node_source)"
-	}
-	q := `SELECT COUNT(*),
-	             SUM(CASE WHEN timestamp GLOB ? THEN 0 ELSE 1 END),
-	             MIN(CASE WHEN timestamp GLOB ? THEN timestamp END),
-	             MAX(CASE WHEN timestamp GLOB ? THEN timestamp END),
-	             ` + nodes + `
-	        FROM ` + table + `
-	       WHERE project_id = ? AND database_id = ?`
-
+func (s *Store) streamSpan(ctx context.Context, key SnapshotKey, stream string, perNode bool) (StreamSpan, error) {
 	var (
 		span           = StreamSpan{Stream: stream}
 		corrupt        sql.NullInt64
 		oldest, newest sql.NullString
 		nodeCount      int
 	)
-	err := s.db.QueryRowContext(ctx, q,
+	err := s.db.QueryRowContext(ctx, hq("stream-span-"+stream),
 		readableTS, readableTS, readableTS,
 		string(key.ProjectID), string(key.DatabaseID),
 	).Scan(&span.Rows, &corrupt, &oldest, &newest, &nodeCount)
@@ -141,11 +128,7 @@ func (s *Store) streamSpan(ctx context.Context, key SnapshotKey, stream, table s
 // ever seen, so a caller wanting "replica stopped pushing" needs
 // LastCaptureAttemptAt per label rather than this.
 func (s *Store) lastAttempts(ctx context.Context, key SnapshotKey) (map[string]*time.Time, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT stream, MAX(CASE WHEN attempted_at GLOB ? THEN attempted_at END)
-		   FROM capture_attempts
-		  WHERE project_id = ? AND database_id = ?
-		  GROUP BY stream`,
+	rows, err := s.db.QueryContext(ctx, hq("last-attempts"),
 		readableTS, string(key.ProjectID), string(key.DatabaseID))
 	if err != nil {
 		return nil, err
@@ -194,10 +177,7 @@ func spanBound(v sql.NullString, unreadable map[string]bool) *time.Time {
 // whole inventory.
 func (s *Store) LatestDatabaseName(ctx context.Context, key SnapshotKey) (string, error) {
 	var name string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT database_name FROM snapshots
-		  WHERE project_id = ? AND database_id = ?
-		  ORDER BY timestamp DESC, id DESC LIMIT 1`,
+	err := s.db.QueryRowContext(ctx, hq("latest-database-name"),
 		string(key.ProjectID), string(key.DatabaseID)).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

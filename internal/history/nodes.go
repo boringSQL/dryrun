@@ -78,11 +78,11 @@ var streamSources = map[string]struct {
 }
 
 var nodeTables = []struct {
-	table  string
+	tag    SnapshotKindTag
 	stream string
 }{
-	{"activity_stats", "activity"},
-	{"query_stats", "query"},
+	{KindActivity, "activity"},
+	{KindQuery, "query"},
 }
 
 func (s *Store) ListNodes(ctx context.Context, key SnapshotKey) ([]NodeSummary, error) {
@@ -92,7 +92,7 @@ func (s *Store) ListNodes(ctx context.Context, key SnapshotKey) ([]NodeSummary, 
 	seen := map[string]*struct{ primary, standby bool }{}
 
 	for _, t := range nodeTables {
-		aggs, err := s.aggregateNodes(ctx, key, t.table)
+		aggs, err := s.aggregateNodes(ctx, key, t.tag)
 		if err != nil {
 			return nil, err
 		}
@@ -170,22 +170,14 @@ func (s *Store) RecentNodeFingerprints(ctx context.Context, key SnapshotKey, nod
 
 // The same window ending at upTo; zero upTo means now, no upper bound.
 func (s *Store) fingerprintWindow(ctx context.Context, key SnapshotKey, nodeLabel string, upTo time.Time) ([]NodeFingerprint, error) {
-	end, bound, until := time.Now(), "", []any(nil)
+	end, queryName, until := time.Now(), "fingerprint-window", []any(nil)
 	if !upTo.IsZero() {
-		end, bound, until = upTo, " AND timestamp <= ?", []any{formatHistoryTS(upTo)}
+		end, queryName, until = upTo, "fingerprint-window-bounded", []any{formatHistoryTS(upTo)}
 	}
 	armArgs := append([]any{string(key.ProjectID), string(key.DatabaseID), nodeLabel, formatHistoryTS(end.Add(-nodeFingerprintAge))}, until...)
 	armArgs = append(armArgs, nodeFingerprintRows)
 	args := append(append(append([]any{}, armArgs...), armArgs...), nodeFingerprintRows)
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT started, addr, pool FROM (
-		   SELECT ts, id, 0 AS stream, started, addr, pool FROM (`+fingerprintArmSQL("activity_stats", bound)+`)
-		   UNION ALL
-		   SELECT ts, id, 1, started, addr, pool FROM (`+fingerprintArmSQL("query_stats", bound)+`)
-		 ) WHERE started IS NOT NULL
-		 ORDER BY ts DESC, stream ASC, id DESC LIMIT ?`,
-		args...,
-	)
+	rows, err := s.db.QueryContext(ctx, hq(queryName), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -216,10 +208,7 @@ func (s *Store) fingerprintWindow(ctx context.Context, key SnapshotKey, nodeLabe
 // Walks the activity stream in capture order; query counters are excluded
 // because pgss deallocation makes their decreases routine (2.8.4).
 func (s *Store) counterRegressions(ctx context.Context, key SnapshotKey, nodeLabel string) (count int, first, last *time.Time, err error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT timestamp, content_hash, payload_json FROM activity_stats
-		  WHERE project_id = ? AND database_id = ? AND node_source = ?
-		  ORDER BY timestamp ASC, id ASC`,
+	rows, err := s.db.QueryContext(ctx, hq("counter-regressions"),
 		string(key.ProjectID), string(key.DatabaseID), nodeLabel)
 	if err != nil {
 		return 0, nil, nil, err
@@ -268,16 +257,13 @@ func (s *Store) LastCaptureAt(ctx context.Context, key SnapshotKey, nodeLabel, s
 	if !ok {
 		return time.Time{}, false, fmt.Errorf("unknown stream %q", stream)
 	}
-	q := `SELECT timestamp FROM ` + src.table + ` WHERE project_id = ? AND database_id = ? AND captured_locally = 1`
 	args := []any{string(key.ProjectID), string(key.DatabaseID)}
 	if src.perNode {
-		q += " AND node_source = ?"
 		args = append(args, nodeLabel)
 	}
-	q += " ORDER BY timestamp DESC, id DESC LIMIT 1"
 
 	var ts string
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&ts)
+	err := s.db.QueryRowContext(ctx, hq("last-capture-"+stream), args...).Scan(&ts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, false, nil
 	}
@@ -337,25 +323,9 @@ func roleFromExtract(standby sql.NullInt64) string {
 	return NodeRolePrimary
 }
 
-func (s *Store) aggregateNodes(ctx context.Context, key SnapshotKey, table string) (map[string]*nodeAgg, error) {
+func (s *Store) aggregateNodes(ctx context.Context, key SnapshotKey, tag SnapshotKindTag) (map[string]*nodeAgg, error) {
 	pid, did := string(key.ProjectID), string(key.DatabaseID)
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT g.node_source, g.n, g.last, g.orphans, g.primaries, g.standbys,
-		        `+nodeJSONExpr("newest.", "$.node.pg_version")+`
-		   FROM (SELECT node_source,
-		                COUNT(*) AS n,
-		                MAX(timestamp) AS last,
-		                SUM(CASE WHEN schema_ref_hash = '' THEN 1 ELSE 0 END) AS orphans,
-		                SUM(CASE WHEN `+nodeStandbyExpr("")+` = 0 THEN 1 ELSE 0 END) AS primaries,
-		                SUM(CASE WHEN `+nodeStandbyExpr("")+` = 1 THEN 1 ELSE 0 END) AS standbys
-		           FROM `+table+`
-		          WHERE project_id = ? AND database_id = ?
-		          GROUP BY node_source) AS g
-		   JOIN `+table+` AS newest
-		     ON newest.id = (SELECT id FROM `+table+`
-		                      WHERE project_id = ? AND database_id = ?
-		                        AND node_source = g.node_source
-		                      ORDER BY timestamp DESC, id DESC LIMIT 1)`,
+	rows, err := s.db.QueryContext(ctx, hq(kindQuery("aggregate-nodes", tag)),
 		pid, did, pid, did)
 	if err != nil {
 		return nil, err
@@ -383,28 +353,4 @@ func (s *Store) aggregateNodes(ctx context.Context, key SnapshotKey, table strin
 		out[label] = &a
 	}
 	return out, rows.Err()
-}
-
-func nodeJSONExpr(prefix, path string) string {
-	return nodeJSONExprCol(prefix+"payload_json", path)
-}
-
-func nodeJSONExprCol(col, path string) string {
-	return "CASE WHEN json_valid(" + col + ") THEN json_extract(" + col + ", '" + path + "') END"
-}
-
-func nodeStandbyExpr(prefix string) string {
-	return nodeJSONExpr(prefix, "$.node.is_standby")
-}
-
-// Each arm orders and limits on its own so the label index supplies the order;
-// sorting the whole window would run on every capture.
-func fingerprintArmSQL(table, bound string) string {
-	return `SELECT timestamp AS ts, id, ` + nodeJSONExpr("", "$.node.postmaster_start_time") + ` AS started,
-	               ` + nodeJSONExpr("", "$.node.server_addr") + ` AS addr,
-	               ` + nodeJSONExpr("", "$.node.pool") + ` AS pool
-	          FROM ` + table + `
-	         WHERE project_id = ? AND database_id = ? AND node_source = ? AND timestamp >= ?` + bound + `
-	           AND ` + nodeJSONExpr("", "$.node.postmaster_start_time") + ` IS NOT NULL
-	         ORDER BY timestamp DESC, id DESC LIMIT ?`
 }

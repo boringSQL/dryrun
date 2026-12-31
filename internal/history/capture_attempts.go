@@ -20,12 +20,7 @@ func (s *Store) MarkCaptureAttempt(ctx context.Context, key SnapshotKey, nodeLab
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO capture_attempts (project_id, database_id, node_label, stream, attempted_at)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(project_id, database_id, node_label, stream)
-		 DO UPDATE SET attempted_at = excluded.attempted_at
-		 WHERE excluded.attempted_at > capture_attempts.attempted_at`,
+	_, err = s.db.ExecContext(ctx, hq("upsert-capture-attempt"),
 		string(key.ProjectID), string(key.DatabaseID), label, stream,
 		formatHistoryTS(at))
 	if err != nil {
@@ -42,9 +37,7 @@ func (s *Store) LastCaptureAttemptAt(ctx context.Context, key SnapshotKey, nodeL
 		return time.Time{}, false, err
 	}
 	var ts string
-	err = s.db.QueryRowContext(ctx,
-		`SELECT attempted_at FROM capture_attempts
-		  WHERE project_id = ? AND database_id = ? AND node_label = ? AND stream = ?`,
+	err = s.db.QueryRowContext(ctx, hq("get-capture-attempt"),
 		string(key.ProjectID), string(key.DatabaseID), label, stream).Scan(&ts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, false, nil

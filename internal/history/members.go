@@ -40,23 +40,25 @@ func (s *Store) IsPool(ctx context.Context, key SnapshotKey, label string, upTo 
 // at `started`, before `before` and no later than notAfter. Timestamps are
 // whole seconds, so a same-second capture never qualifies.
 func (s *Store) MemberBaseline(ctx context.Context, key SnapshotKey, kind SnapshotKind, started, before, notAfter time.Time) (StoredSnapshot, bool, error) {
-	var table string
+	var baselineQ, payloadQ string
 	switch kind.Tag {
 	case KindActivity:
-		table = "activity_stats"
+		baselineQ = "member-baseline-activity"
+		payloadQ = "payload-by-id-activity"
 	case KindQuery:
-		table = "query_stats"
+		baselineQ = "member-baseline-query"
+		payloadQ = "payload-by-id-query"
 	default:
 		return StoredSnapshot{}, false, fmt.Errorf("%s is not a per-node stream", kind)
 	}
 
-	id, _, found, err := s.memberBaselineRef(ctx, key, table, kind.NodeLabel, started, before, notAfter)
+	id, _, found, err := s.memberBaselineRef(ctx, key, baselineQ, kind.NodeLabel, started, before, notAfter)
 	if err != nil || !found {
 		return StoredSnapshot{}, false, err
 	}
 
 	var payload string
-	err = s.db.QueryRowContext(ctx, "SELECT payload_json FROM "+table+" WHERE id = ?", id).Scan(&payload)
+	err = s.db.QueryRowContext(ctx, hq(payloadQ), id).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StoredSnapshot{}, false, nil
 	}
@@ -108,7 +110,7 @@ func (s *Store) QueryBaselineHash(ctx context.Context, key SnapshotKey, label st
 	if !from.Timestamp.Before(to.Timestamp) {
 		return "", nil
 	}
-	_, hash, found, err := s.memberBaselineRef(ctx, key, "query_stats", label, *toStart, to.Timestamp, from.Timestamp)
+	_, hash, found, err := s.memberBaselineRef(ctx, key, "member-baseline-query", label, *toStart, to.Timestamp, from.Timestamp)
 	if err != nil || !found {
 		return "", err
 	}
@@ -117,9 +119,7 @@ func (s *Store) QueryBaselineHash(ctx context.Context, key SnapshotKey, label st
 
 func (s *Store) queryPostmasterStart(ctx context.Context, key SnapshotKey, id int64) (*time.Time, error) {
 	var raw sql.NullString
-	err := s.db.QueryRowContext(ctx,
-		`SELECT `+nodeJSONExpr("", "$.node.postmaster_start_time")+`
-		   FROM query_stats WHERE project_id = ? AND database_id = ? AND id = ?`,
+	err := s.db.QueryRowContext(ctx, hq("query-postmaster-start"),
 		string(key.ProjectID), string(key.DatabaseID), id,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -140,14 +140,14 @@ func (s *Store) queryPostmasterStart(ctx context.Context, key SnapshotKey, id in
 
 // Start times are compared parsed, not as text: the payload keeps the zone
 // offset the driver returned, so one instant can be spelled several ways.
-func (s *Store) memberBaselineRef(ctx context.Context, key SnapshotKey, table, label string, started, before, notAfter time.Time) (int64, string, bool, error) {
+func (s *Store) memberBaselineRef(ctx context.Context, key SnapshotKey, queryName, label string, started, before, notAfter time.Time) (int64, string, bool, error) {
 	// whole-second timestamps: "before `before`" is "at or before the previous
 	// second", keeping one indexable upper bound
 	bound := before.Truncate(time.Second).Add(-time.Second)
 	if notAfter.Before(bound) {
 		bound = notAfter
 	}
-	rows, err := s.db.QueryContext(ctx, memberBaselineSQL(table),
+	rows, err := s.db.QueryContext(ctx, hq(queryName),
 		string(key.ProjectID), string(key.DatabaseID), label, formatHistoryTS(bound), memberBaselineScan)
 	if err != nil {
 		return 0, "", false, err
@@ -171,13 +171,6 @@ func (s *Store) memberBaselineRef(ctx context.Context, key SnapshotKey, table, l
 		}
 	}
 	return 0, "", false, rows.Err()
-}
-
-func memberBaselineSQL(table string) string {
-	return `SELECT id, content_hash, ` + nodeJSONExpr("", "$.node.postmaster_start_time") + `
-	          FROM ` + table + `
-	         WHERE project_id = ? AND database_id = ? AND node_source = ? AND timestamp <= ?
-	         ORDER BY timestamp DESC, id DESC LIMIT ?`
 }
 
 // A rotating label's second-newest capture is usually another server's; pair the newest with its own server's earlier one, or none.
@@ -242,8 +235,7 @@ func (s *Store) ListPoolMembers(ctx context.Context, key SnapshotKey, kind Snaps
 	}
 	keyArgs := []any{string(key.ProjectID), string(key.DatabaseID), kind.NodeLabel}
 	var newestTS sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT MAX(timestamp) FROM `+d.table+
-		` WHERE project_id = ? AND database_id = ? AND node_source = ?`, keyArgs...).Scan(&newestTS)
+	err := s.db.QueryRowContext(ctx, hq(kindQuery("pool-members-max", kind.Tag)), keyArgs...).Scan(&newestTS)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +243,7 @@ func (s *Store) ListPoolMembers(ctx context.Context, key SnapshotKey, kind Snaps
 	if !newestTS.Valid || !parsed {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, poolMembersSQL(d.table),
+	rows, err := s.db.QueryContext(ctx, hq(kindQuery("pool-members", kind.Tag)),
 		string(key.ProjectID), string(key.DatabaseID), kind.NodeLabel,
 		formatHistoryTS(newest.Add(-poolMemberMaxAge)), poolMemberSyncScan)
 	if err != nil {
@@ -305,14 +297,6 @@ func (s *Store) ListPoolMembers(ctx context.Context, key SnapshotKey, kind Snaps
 	return out, rows.Err()
 }
 
-func poolMembersSQL(table string) string {
-	return `SELECT timestamp, content_hash, schema_ref_hash, ` + nodeJSONExpr("", "$.node.postmaster_start_time") + `, ` + nodeJSONExpr("", "$.node.pool") + `
-	          FROM ` + table + `
-	         WHERE project_id = ? AND database_id = ? AND node_source = ?
-	           AND timestamp >= ?
-	         ORDER BY timestamp DESC, id DESC LIMIT ?`
-}
-
 func ctxErr(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
@@ -347,7 +331,7 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 	}
 
 	// lower bound: a server last seen months ago must not count
-	rows, err := s.db.QueryContext(ctx, activityMembersSQL(),
+	rows, err := s.db.QueryContext(ctx, hq("activity-members"),
 		string(key.ProjectID), string(key.DatabaseID), newest.Node.Source,
 		formatHistoryTS(newest.Node.Timestamp.Add(-age)), formatHistoryTS(newest.Node.Timestamp),
 		scan)
@@ -390,7 +374,7 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 	out := make([]schema.ActivityStatsSnapshot, 0, len(ids))
 	for _, id := range ids {
 		var payload string
-		err := s.db.QueryRowContext(ctx, "SELECT payload_json FROM activity_stats WHERE id = ?", id).Scan(&payload)
+		err := s.db.QueryRowContext(ctx, hq("payload-by-id-activity"), id).Scan(&payload)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -406,14 +390,6 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 		out = append(out, a)
 	}
 	return out, nil
-}
-
-func activityMembersSQL() string {
-	return `SELECT id, ` + nodeJSONExpr("", "$.node.postmaster_start_time") + `
-	          FROM activity_stats
-	         WHERE project_id = ? AND database_id = ? AND node_source = ?
-	           AND timestamp >= ? AND timestamp <= ?
-	         ORDER BY timestamp DESC, id DESC LIMIT ?`
 }
 
 func containsTime(ts []time.Time, t time.Time) bool {

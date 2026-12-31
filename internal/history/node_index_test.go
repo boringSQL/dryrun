@@ -43,16 +43,15 @@ func explainPlan(t *testing.T, db *sql.DB, query string, args ...any) string {
 func TestLabelQueriesUseLabelIndex(t *testing.T) {
 	s := testStore(t)
 	for _, table := range []string{"activity_stats", "query_stats"} {
+		tag := KindActivity
+		if table == "query_stats" {
+			tag = KindQuery
+		}
 		for name, q := range map[string]struct {
 			sql  string
 			args []any
 		}{
-			"fingerprint window": {fingerprintArmSQL(table, " AND timestamp <= ?"),
-				[]any{"p", "d", "pool", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", nodeFingerprintRows}},
-			// RecentNodeFingerprints, on every capture
-			"unbounded fingerprint window": {fingerprintArmSQL(table, ""),
-				[]any{"p", "d", "pool", "2026-01-01T00:00:00Z", nodeFingerprintRows}},
-			"member baseline": {memberBaselineSQL(table),
+			"member baseline": {hq("member-baseline-" + tag.String()),
 				[]any{"p", "d", "pool", "2026-02-01T00:00:00Z", memberBaselineScan}},
 		} {
 			plan := explainPlan(t, s.db, q.sql, q.args...)
@@ -64,9 +63,35 @@ func TestLabelQueriesUseLabelIndex(t *testing.T) {
 			}
 		}
 	}
+	for name, q := range map[string]struct {
+		sql  string
+		args []any
+	}{
+		"fingerprint window": {hq("fingerprint-window-bounded"),
+			[]any{"p", "d", "pool", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", nodeFingerprintRows,
+				"p", "d", "pool", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", nodeFingerprintRows,
+				nodeFingerprintRows}},
+		// RecentNodeFingerprints, on every capture
+		"unbounded fingerprint window": {hq("fingerprint-window"),
+			[]any{"p", "d", "pool", "2026-01-01T00:00:00Z", nodeFingerprintRows,
+				"p", "d", "pool", "2026-01-01T00:00:00Z", nodeFingerprintRows,
+				nodeFingerprintRows}},
+	} {
+		plan := explainPlan(t, s.db, q.sql, q.args...)
+		for _, table := range []string{"activity_stats", "query_stats"} {
+			if !strings.Contains(plan, table+"_by_node_taken_at") {
+				t.Errorf("%s does not use the %s label index: %s", name, table, plan)
+			}
+		}
+		// The compound result sorts across both arms; each arm is already in
+		// index order, which is what the label index assertion above pins.
+		if strings.Contains(plan, "TEMP B-TREE") && !strings.Contains(plan, "COMPOUND QUERY") {
+			t.Errorf("%s sorts instead of scanning the index in order: %s", name, plan)
+		}
+	}
 	// activity only: pool servers for GetAnnotated
-	plan := explainPlan(t, s.db, activityMembersSQL(),
-		"p", "d", "pool", "sh", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", memberBaselineScan)
+	plan := explainPlan(t, s.db, hq("activity-members"),
+		"p", "d", "pool", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", memberBaselineScan)
 	if !strings.Contains(plan, "activity_stats_by_node_taken_at") || strings.Contains(plan, "TEMP B-TREE") {
 		t.Errorf("pool server scan left the label index or sorts: %s", plan)
 	}
@@ -77,7 +102,11 @@ func TestLabelQueriesUseLabelIndex(t *testing.T) {
 func TestLatestPerNodeByRefKeepsSchemaRefIndex(t *testing.T) {
 	s := testStore(t)
 	for _, table := range []string{"activity_stats", "query_stats"} {
-		plan := explainPlan(t, s.db, latestPerNodeByRefSQL(table), "p", "d", "sh")
+		tag := KindActivity
+		if table == "query_stats" {
+			tag = KindQuery
+		}
+		plan := explainPlan(t, s.db, hq("latest-per-node-"+tag.String()), "p", "d", "sh")
 		// outer query and correlated subquery each
 		if strings.Contains(plan, table+"_by_node_taken_at") || strings.Count(plan, table+"_by_schema_ref") != 2 {
 			t.Errorf("%s per-ref lookup left the schema_ref index: %s", table, plan)

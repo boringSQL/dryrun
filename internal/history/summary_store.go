@@ -64,18 +64,7 @@ func (s *Store) PutSummaries(ctx context.Context, key SnapshotKey, summaries []*
 
 	for _, row := range rows {
 		ss := row.summary
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO stream_summaries
-			    (project_id, database_id, kind, node_label, schema_ref_hash, content_hash,
-			     taken_at, source_at, summary_version, computed_at, summary_json)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(project_id, database_id, kind, node_label, content_hash) DO UPDATE SET
-			    schema_ref_hash = excluded.schema_ref_hash,
-			    taken_at        = excluded.taken_at,
-			    source_at       = excluded.source_at,
-			    summary_version = excluded.summary_version,
-			    computed_at     = excluded.computed_at,
-			    summary_json    = excluded.summary_json`,
+		if _, err := tx.ExecContext(ctx, hq("insert-summary"),
 			string(key.ProjectID), string(key.DatabaseID), ss.Kind, ss.Node,
 			ss.SchemaRef, ss.ContentHash, row.taken, row.source, ss.Version,
 			row.written, row.raw,
@@ -87,20 +76,16 @@ func (s *Store) PutSummaries(ctx context.Context, key SnapshotKey, summaries []*
 }
 
 func (s *Store) ListSummaries(ctx context.Context, key SnapshotKey, rng TimeRange) ([]*snapshot.StreamSummary, error) {
-	query := `SELECT summary_json FROM stream_summaries
-	           WHERE project_id = ? AND database_id = ?`
-	args := []any{string(key.ProjectID), string(key.DatabaseID)}
+	from, to := "", "9999-12-31T23:59:59Z"
 	if rng.From != nil {
-		query += " AND taken_at >= ?"
-		args = append(args, formatHistoryTS(*rng.From))
+		from = formatHistoryTS(*rng.From)
 	}
 	if rng.To != nil {
-		query += " AND taken_at < ?"
-		args = append(args, formatHistoryTS(*rng.To))
+		to = formatHistoryTS(*rng.To)
 	}
-	query += " ORDER BY taken_at DESC, id DESC"
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, hq("list-summaries"),
+		string(key.ProjectID), string(key.DatabaseID), from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -124,10 +109,7 @@ func (s *Store) ListSummaries(ctx context.Context, key SnapshotKey, rng TimeRang
 }
 
 func deleteStatsSummary(ctx context.Context, ex summaryExecer, key SnapshotKey, kind SnapshotKind, hash string, taken time.Time) error {
-	_, err := ex.ExecContext(ctx,
-		`DELETE FROM stream_summaries
-		  WHERE project_id = ? AND database_id = ? AND kind = ? AND node_label = ?
-		    AND content_hash = ? AND taken_at = ?`,
+	_, err := ex.ExecContext(ctx, hq("delete-stats-summary"),
 		string(key.ProjectID), string(key.DatabaseID), kind.Tag.String(), kind.NodeLabel,
 		hash, formatHistoryTS(taken))
 	return err
@@ -136,10 +118,7 @@ func deleteStatsSummary(ctx context.Context, ex summaryExecer, key SnapshotKey, 
 // deleteSchemaSummaries removes the schema's own cache and every stats summary
 // bound to it. Callers only do this when no content twin survives.
 func deleteSchemaSummaries(ctx context.Context, ex summaryExecer, key SnapshotKey, hash string) error {
-	_, err := ex.ExecContext(ctx,
-		`DELETE FROM stream_summaries
-		  WHERE project_id = ? AND database_id = ?
-		    AND (schema_ref_hash = ? OR (kind = 'schema' AND content_hash = ?))`,
+	_, err := ex.ExecContext(ctx, hq("delete-schema-summaries"),
 		string(key.ProjectID), string(key.DatabaseID), hash, hash)
 	return err
 }
@@ -147,9 +126,7 @@ func deleteSchemaSummaries(ctx context.Context, ex summaryExecer, key SnapshotKe
 // invalidateSchemaSummary drops a cached schema summary after its payload was
 // refreshed in place under the same content hash.
 func (s *Store) invalidateSchemaSummary(ctx context.Context, key SnapshotKey, hash string) {
-	if _, err := s.db.ExecContext(ctx,
-		`DELETE FROM stream_summaries
-		  WHERE project_id = ? AND database_id = ? AND kind = 'schema' AND content_hash = ?`,
+	if _, err := s.db.ExecContext(ctx, hq("invalidate-schema-summary"),
 		string(key.ProjectID), string(key.DatabaseID), hash); err != nil {
 		slog.Warn("could not invalidate schema summary", "hash", hash, "err", err)
 	}
@@ -159,33 +136,7 @@ func (s *Store) invalidateSchemaSummary(ctx context.Context, key SnapshotKey, ha
 // Content-hash dedupe means a summary describes a surviving row, not every twin,
 // so existence of the source tuple is what matters.
 func (s *Store) pruneOrphanSummaries(ctx context.Context, key SnapshotKey) {
-	_, err := s.db.ExecContext(ctx, `
-		DELETE FROM stream_summaries
-		 WHERE project_id = ? AND database_id = ?
-		   AND NOT (
-		       (kind = 'schema' AND EXISTS (
-		           SELECT 1 FROM snapshots
-		            WHERE snapshots.project_id = stream_summaries.project_id
-		              AND snapshots.database_id = stream_summaries.database_id
-		              AND snapshots.content_hash = stream_summaries.content_hash))
-		    OR (kind = 'planner' AND EXISTS (
-		           SELECT 1 FROM planner_stats
-		            WHERE planner_stats.project_id = stream_summaries.project_id
-		              AND planner_stats.database_id = stream_summaries.database_id
-		              AND planner_stats.content_hash = stream_summaries.content_hash))
-		    OR (kind = 'activity' AND EXISTS (
-		           SELECT 1 FROM activity_stats
-		            WHERE activity_stats.project_id = stream_summaries.project_id
-		              AND activity_stats.database_id = stream_summaries.database_id
-		              AND activity_stats.node_source = stream_summaries.node_label
-		              AND activity_stats.content_hash = stream_summaries.content_hash))
-		    OR (kind = 'query' AND EXISTS (
-		           SELECT 1 FROM query_stats
-		            WHERE query_stats.project_id = stream_summaries.project_id
-		              AND query_stats.database_id = stream_summaries.database_id
-		              AND query_stats.node_source = stream_summaries.node_label
-		              AND query_stats.content_hash = stream_summaries.content_hash))
-		   )`,
+	_, err := s.db.ExecContext(ctx, hq("prune-orphan-summaries"),
 		string(key.ProjectID), string(key.DatabaseID))
 	if err != nil {
 		slog.Warn("could not prune orphan summaries", "project", key.ProjectID,

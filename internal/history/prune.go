@@ -41,15 +41,15 @@ func (s *Store) Prune(ctx context.Context, key SnapshotKey, opts PruneOptions) (
 	var out PruneResult
 
 	for _, t := range []struct {
-		table string
-		n     *int64
+		tag SnapshotKindTag
+		n   *int64
 	}{
-		{"activity_stats", &out.Activity},
-		{"query_stats", &out.Query},
+		{KindActivity, &out.Activity},
+		{KindQuery, &out.Query},
 	} {
-		n, bytes, err := s.pruneNodeSeries(ctx, key, t.table, opts.Cutoff)
+		n, bytes, err := s.pruneNodeSeries(ctx, key, t.tag, opts.Cutoff)
 		if err != nil {
-			return out, fmt.Errorf("prune %s: %w", t.table, err)
+			return out, fmt.Errorf("prune %s: %w", t.tag, err)
 		}
 		*t.n = n
 		out.BytesFreed += bytes
@@ -78,42 +78,29 @@ func (s *Store) Prune(ctx context.Context, key SnapshotKey, opts PruneOptions) (
 }
 
 // newest row per node survives; timestamps are second-resolution, id breaks ties
-func (s *Store) pruneNodeSeries(ctx context.Context, key SnapshotKey, table string, cutoff time.Time) (rows, bytes int64, err error) {
-	where := " WHERE project_id = ? AND database_id = ? AND timestamp < ?" +
-		" AND id NOT IN (SELECT id FROM " + table + " AS keep" +
-		" WHERE project_id = ? AND database_id = ?" +
-		" AND id = (SELECT id FROM " + table +
-		" WHERE project_id = keep.project_id AND database_id = keep.database_id" +
-		" AND node_source = keep.node_source" +
-		" ORDER BY timestamp DESC, id DESC LIMIT 1))"
+func (s *Store) pruneNodeSeries(ctx context.Context, key SnapshotKey, tag SnapshotKindTag, cutoff time.Time) (rows, bytes int64, err error) {
 	args := []any{
 		string(key.ProjectID), string(key.DatabaseID), formatHistoryTS(cutoff),
 		string(key.ProjectID), string(key.DatabaseID),
 	}
-	return s.deleteMeasured(ctx, table, "payload_json", where, args)
+	return s.deleteMeasured(ctx, hq(kindQuery("prune-node-measure", tag)), hq(kindQuery("prune-node-delete", tag)), args)
 }
 
 func (s *Store) prunePlanner(ctx context.Context, key SnapshotKey, cutoff time.Time, keep int) (rows, bytes int64, err error) {
-	where := " WHERE project_id = ? AND database_id = ? AND timestamp < ?" +
-		" AND id NOT IN (SELECT id FROM planner_stats" +
-		" WHERE project_id = ? AND database_id = ?" +
-		" ORDER BY timestamp DESC, id DESC LIMIT ?)"
 	args := []any{
 		string(key.ProjectID), string(key.DatabaseID), formatHistoryTS(cutoff),
 		string(key.ProjectID), string(key.DatabaseID), keep,
 	}
-	return s.deleteMeasured(ctx, "planner_stats", "payload_json", where, args)
+	return s.deleteMeasured(ctx, hq("prune-planner-measure"), hq("prune-planner-delete"), args)
 }
 
 // bytes is the summed payload size of the deleted rows, not reclaimed file size
-func (s *Store) deleteMeasured(ctx context.Context, table, payloadCol, where string, args []any) (rows, bytes int64, err error) {
+func (s *Store) deleteMeasured(ctx context.Context, measureSQL, deleteSQL string, args []any) (rows, bytes int64, err error) {
 	var size sql.NullInt64
-	if err = s.db.QueryRowContext(ctx,
-		"SELECT COALESCE(SUM(LENGTH("+payloadCol+")), 0) FROM "+table+where, args...,
-	).Scan(&size); err != nil {
+	if err = s.db.QueryRowContext(ctx, measureSQL, args...).Scan(&size); err != nil {
 		return 0, 0, err
 	}
-	res, err := s.db.ExecContext(ctx, "DELETE FROM "+table+where, args...)
+	res, err := s.db.ExecContext(ctx, deleteSQL, args...)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -126,22 +113,15 @@ func (s *Store) deleteMeasured(ctx context.Context, table, payloadCol, where str
 func (s *Store) pruneSchemas(ctx context.Context, key SnapshotKey, cutoff time.Time, keep int) (rows int64, pinned int, bytes int64, err error) {
 	pid, did := string(key.ProjectID), string(key.DatabaseID)
 
-	kept, err := s.scanStrings(ctx,
-		`SELECT content_hash FROM snapshots
-		  WHERE project_id = ? AND database_id = ?
-		    AND (timestamp >= ? OR id IN (SELECT id FROM snapshots
-		         WHERE project_id = ? AND database_id = ?
-		         ORDER BY timestamp DESC, id DESC LIMIT ?))`,
+	kept, err := s.scanStrings(ctx, "prune-kept-hashes",
 		pid, did, formatHistoryTS(cutoff), pid, did, keep)
 	if err != nil {
 		return 0, 0, 0, err
 	}
 
 	referenced := map[string]bool{}
-	for _, table := range []string{"planner_stats", "activity_stats", "query_stats"} {
-		hashes, err := s.scanStrings(ctx,
-			"SELECT DISTINCT schema_ref_hash FROM "+table+
-				" WHERE project_id = ? AND database_id = ?", pid, did)
+	for _, name := range []string{"prune-referenced-planner", "prune-referenced-activity", "prune-referenced-query"} {
+		hashes, err := s.scanStrings(ctx, name, pid, did)
 		if err != nil {
 			return 0, 0, 0, err
 		}
@@ -156,13 +136,7 @@ func (s *Store) pruneSchemas(ctx context.Context, key SnapshotKey, cutoff time.T
 		size int64
 	}
 	cand, err := func() ([]candidate, error) {
-		r, err := s.db.QueryContext(ctx,
-			`SELECT id, content_hash, LENGTH(snapshot_json) FROM snapshots
-			  WHERE project_id = ? AND database_id = ? AND timestamp < ?
-			    AND id NOT IN (SELECT id FROM snapshots
-			         WHERE project_id = ? AND database_id = ?
-			         ORDER BY timestamp DESC, id DESC LIMIT ?)
-			  ORDER BY timestamp ASC, id ASC`,
+		r, err := s.db.QueryContext(ctx, hq("prune-schema-candidates"),
 			pid, did, formatHistoryTS(cutoff), pid, did, keep)
 		if err != nil {
 			return nil, err
@@ -208,8 +182,8 @@ func (s *Store) pruneSchemas(ctx context.Context, key SnapshotKey, cutoff time.T
 	return rows, pinned, bytes, nil
 }
 
-func (s *Store) scanStrings(ctx context.Context, query string, args ...any) ([]string, error) {
-	r, err := s.db.QueryContext(ctx, query, args...)
+func (s *Store) scanStrings(ctx context.Context, name string, args ...any) ([]string, error) {
+	r, err := s.db.QueryContext(ctx, hq(name), args...)
 	if err != nil {
 		return nil, err
 	}
