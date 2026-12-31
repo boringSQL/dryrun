@@ -62,7 +62,8 @@ func newGCSReader(ctx context.Context, bucket string) (*gcsReader, error) {
 	var auth *gcsAuth
 	if host := os.Getenv("STORAGE_EMULATOR_HOST"); host != "" {
 		if !strings.Contains(host, "://") {
-			host = "http://" + host
+			// emulator listens locally on plain HTTP
+			host = (&url.URL{Scheme: "http", Host: host}).String()
 		}
 		endpoint = strings.TrimRight(host, "/")
 	} else {
