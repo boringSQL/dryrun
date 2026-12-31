@@ -20,7 +20,7 @@ func (s *Store) MarkCaptureAttempt(ctx context.Context, key SnapshotKey, nodeLab
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, hq("upsert-capture-attempt"),
+	_, err = execQueryContext(ctx, s.db, "upsert-capture-attempt",
 		string(key.ProjectID), string(key.DatabaseID), label, stream,
 		formatHistoryTS(at))
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *Store) LastCaptureAttemptAt(ctx context.Context, key SnapshotKey, nodeL
 		return time.Time{}, false, err
 	}
 	var ts string
-	err = s.db.QueryRowContext(ctx, hq("get-capture-attempt"),
+	err = queryRowContext(ctx, s.db, "get-capture-attempt",
 		string(key.ProjectID), string(key.DatabaseID), label, stream).Scan(&ts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, false, nil

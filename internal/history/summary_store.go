@@ -64,7 +64,7 @@ func (s *Store) PutSummaries(ctx context.Context, key SnapshotKey, summaries []*
 
 	for _, row := range rows {
 		ss := row.summary
-		if _, err := tx.ExecContext(ctx, hq("insert-summary"),
+		if _, err := execQueryContext(ctx, tx, "insert-summary",
 			string(key.ProjectID), string(key.DatabaseID), ss.Kind, ss.Node,
 			ss.SchemaRef, ss.ContentHash, row.taken, row.source, ss.Version,
 			row.written, row.raw,
@@ -84,7 +84,7 @@ func (s *Store) ListSummaries(ctx context.Context, key SnapshotKey, rng TimeRang
 		to = formatHistoryTS(*rng.To)
 	}
 
-	rows, err := s.db.QueryContext(ctx, hq("list-summaries"),
+	rows, err := queryRowsContext(ctx, s.db, "list-summaries",
 		string(key.ProjectID), string(key.DatabaseID), from, to)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func (s *Store) ListSummaries(ctx context.Context, key SnapshotKey, rng TimeRang
 }
 
 func deleteStatsSummary(ctx context.Context, ex summaryExecer, key SnapshotKey, kind SnapshotKind, hash string, taken time.Time) error {
-	_, err := ex.ExecContext(ctx, hq("delete-stats-summary"),
+	_, err := execQueryContext(ctx, ex, "delete-stats-summary",
 		string(key.ProjectID), string(key.DatabaseID), kind.Tag.String(), kind.NodeLabel,
 		hash, formatHistoryTS(taken))
 	return err
@@ -118,7 +118,7 @@ func deleteStatsSummary(ctx context.Context, ex summaryExecer, key SnapshotKey, 
 // deleteSchemaSummaries removes the schema's own cache and every stats summary
 // bound to it. Callers only do this when no content twin survives.
 func deleteSchemaSummaries(ctx context.Context, ex summaryExecer, key SnapshotKey, hash string) error {
-	_, err := ex.ExecContext(ctx, hq("delete-schema-summaries"),
+	_, err := execQueryContext(ctx, ex, "delete-schema-summaries",
 		string(key.ProjectID), string(key.DatabaseID), hash, hash)
 	return err
 }
@@ -126,7 +126,7 @@ func deleteSchemaSummaries(ctx context.Context, ex summaryExecer, key SnapshotKe
 // invalidateSchemaSummary drops a cached schema summary after its payload was
 // refreshed in place under the same content hash.
 func (s *Store) invalidateSchemaSummary(ctx context.Context, key SnapshotKey, hash string) {
-	if _, err := s.db.ExecContext(ctx, hq("invalidate-schema-summary"),
+	if _, err := execQueryContext(ctx, s.db, "invalidate-schema-summary",
 		string(key.ProjectID), string(key.DatabaseID), hash); err != nil {
 		slog.Warn("could not invalidate schema summary", "hash", hash, "err", err)
 	}
@@ -136,7 +136,7 @@ func (s *Store) invalidateSchemaSummary(ctx context.Context, key SnapshotKey, ha
 // Content-hash dedupe means a summary describes a surviving row, not every twin,
 // so existence of the source tuple is what matters.
 func (s *Store) pruneOrphanSummaries(ctx context.Context, key SnapshotKey) {
-	_, err := s.db.ExecContext(ctx, hq("prune-orphan-summaries"),
+	_, err := execQueryContext(ctx, s.db, "prune-orphan-summaries",
 		string(key.ProjectID), string(key.DatabaseID))
 	if err != nil {
 		slog.Warn("could not prune orphan summaries", "project", key.ProjectID,

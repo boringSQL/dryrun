@@ -24,7 +24,7 @@ func (s *Store) putPlanner(ctx context.Context, key SnapshotKey, p *schema.Plann
 		return PutInserted, fmt.Errorf("cannot serialize planner stats: %w", err)
 	}
 
-	res, err := s.db.ExecContext(ctx, hq("insert-planner-stats"),
+	res, err := execQueryContext(ctx, s.db, "insert-planner-stats",
 		string(key.ProjectID), string(key.DatabaseID),
 		p.SchemaRefHash, p.ContentHash, formatHistoryTS(p.Timestamp), string(data),
 		localFlag(capturedLocally),
@@ -53,7 +53,7 @@ func (s *Store) putActivity(ctx context.Context, key SnapshotKey, a *schema.Acti
 		return PutInserted, fmt.Errorf("cannot serialize activity stats: %w", err)
 	}
 
-	_, err = s.db.ExecContext(ctx, hq("insert-activity-stats"),
+	_, err = execQueryContext(ctx, s.db, "insert-activity-stats",
 		string(key.ProjectID), string(key.DatabaseID),
 		a.SchemaRefHash, a.ContentHash, a.Node.Source,
 		formatHistoryTS(a.Node.Timestamp), string(data),
@@ -104,7 +104,7 @@ func (s *Store) putQueryStats(ctx context.Context, key SnapshotKey, q *schema.Qu
 		return PutInserted, fmt.Errorf("cannot serialize query stats: %w", err)
 	}
 
-	res, err := s.db.ExecContext(ctx, hq("insert-query-stats"),
+	res, err := execQueryContext(ctx, s.db, "insert-query-stats",
 		string(key.ProjectID), string(key.DatabaseID),
 		q.SchemaRefHash, q.ContentHash, q.Node.Source,
 		formatHistoryTS(q.Node.Timestamp), string(data),
@@ -124,7 +124,7 @@ func (s *Store) putQueryStats(ctx context.Context, key SnapshotKey, q *schema.Qu
 
 func (s *Store) GetPlanner(ctx context.Context, key SnapshotKey, schemaRefHash string) (*schema.PlannerStatsSnapshot, error) {
 	var jsonStr string
-	err := s.db.QueryRowContext(ctx, hq("get-planner"),
+	err := queryRowContext(ctx, s.db, "get-planner",
 		string(key.ProjectID), string(key.DatabaseID), schemaRefHash,
 	).Scan(&jsonStr)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -143,7 +143,7 @@ func (s *Store) GetPlanner(ctx context.Context, key SnapshotKey, schemaRefHash s
 
 // latest row per node, joined under the requested schema_ref_hash
 func (s *Store) GetActivity(ctx context.Context, key SnapshotKey, schemaRefHash string) ([]schema.ActivityStatsSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, hq("latest-per-node-activity"),
+	rows, err := queryRowsContext(ctx, s.db, "latest-per-node-activity",
 		string(key.ProjectID), string(key.DatabaseID), schemaRefHash,
 	)
 	if err != nil {
@@ -169,7 +169,7 @@ func (s *Store) GetActivity(ctx context.Context, key SnapshotKey, schemaRefHash 
 // latest row per node, joined under the requested schema_ref_hash; id
 // tiebreak keeps a node to one row on same-second captures
 func (s *Store) GetQueryStats(ctx context.Context, key SnapshotKey, schemaRefHash string) ([]schema.QueryStatsSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, hq("latest-per-node-query"),
+	rows, err := queryRowsContext(ctx, s.db, "latest-per-node-query",
 		string(key.ProjectID), string(key.DatabaseID), schemaRefHash,
 	)
 	if err != nil {
@@ -198,7 +198,7 @@ func (s *Store) GetQueryStats(ctx context.Context, key SnapshotKey, schemaRefHas
 // same node within the same RFC3339 second) are broken by id so a node never
 // contributes more than one row.
 func (s *Store) LatestQueryStats(ctx context.Context, key SnapshotKey) ([]schema.QueryStatsSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, hq("latest-query-stats"),
+	rows, err := queryRowsContext(ctx, s.db, "latest-query-stats",
 		string(key.ProjectID), string(key.DatabaseID),
 	)
 	if err != nil {
@@ -225,7 +225,7 @@ func (s *Store) LatestQueryStats(ctx context.Context, key SnapshotKey) ([]schema
 // compared with: the second-newest, or on a rotating label the newest server's
 // own earlier capture. Nodes with only one are absent.
 func (s *Store) PreviousQueryStats(ctx context.Context, key SnapshotKey) ([]schema.QueryStatsSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, hq("previous-query-stats"),
+	rows, err := queryRowsContext(ctx, s.db, "previous-query-stats",
 		string(key.ProjectID), string(key.DatabaseID),
 	)
 	if err != nil {
@@ -328,8 +328,8 @@ func likePrefix(s string) string { return likeEscaper.Replace(s) + "%" }
 // The probe selects hashes only: activity_stats/query_stats have no
 // content_hash index, so a short prefix already scans, and selecting payloads
 // here would stream every matching blob just to discard it.
-func resolveHashPrefix(ctx context.Context, db *sql.DB, prefix, query string, args ...any) (string, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
+func resolveHashPrefix(ctx context.Context, db queryContexter, prefix, queryName string, args ...any) (string, error) {
+	rows, err := queryRowsContext(ctx, db, queryName, args...)
 	if err != nil {
 		return "", err
 	}
@@ -419,7 +419,7 @@ const (
 func (s *Store) LatestNodeRole(ctx context.Context, key SnapshotKey, nodeLabel string) (string, error) {
 	pid, did := string(key.ProjectID), string(key.DatabaseID)
 	var standby sql.NullInt64
-	err := s.db.QueryRowContext(ctx, hq("latest-node-role"),
+	err := queryRowContext(ctx, s.db, "latest-node-role",
 		pid, did, nodeLabel, pid, did, nodeLabel,
 	).Scan(&standby)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -434,7 +434,7 @@ func (s *Store) LatestNodeRole(ctx context.Context, key SnapshotKey, nodeLabel s
 
 // one row per node, taken at the most recent timestamp per node_source
 func (s *Store) LatestActivity(ctx context.Context, key SnapshotKey) ([]schema.ActivityStatsSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx, hq("latest-activity"),
+	rows, err := queryRowsContext(ctx, s.db, "latest-activity",
 		string(key.ProjectID), string(key.DatabaseID),
 	)
 	if err != nil {

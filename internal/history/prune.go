@@ -83,7 +83,7 @@ func (s *Store) pruneNodeSeries(ctx context.Context, key SnapshotKey, tag Snapsh
 		string(key.ProjectID), string(key.DatabaseID), formatHistoryTS(cutoff),
 		string(key.ProjectID), string(key.DatabaseID),
 	}
-	return s.deleteMeasured(ctx, hq(kindQuery("prune-node-measure", tag)), hq(kindQuery("prune-node-delete", tag)), args)
+	return s.deleteMeasured(ctx, kindQuery("prune-node-measure", tag), kindQuery("prune-node-delete", tag), args)
 }
 
 func (s *Store) prunePlanner(ctx context.Context, key SnapshotKey, cutoff time.Time, keep int) (rows, bytes int64, err error) {
@@ -91,16 +91,16 @@ func (s *Store) prunePlanner(ctx context.Context, key SnapshotKey, cutoff time.T
 		string(key.ProjectID), string(key.DatabaseID), formatHistoryTS(cutoff),
 		string(key.ProjectID), string(key.DatabaseID), keep,
 	}
-	return s.deleteMeasured(ctx, hq("prune-planner-measure"), hq("prune-planner-delete"), args)
+	return s.deleteMeasured(ctx, "prune-planner-measure", "prune-planner-delete", args)
 }
 
 // bytes is the summed payload size of the deleted rows, not reclaimed file size
-func (s *Store) deleteMeasured(ctx context.Context, measureSQL, deleteSQL string, args []any) (rows, bytes int64, err error) {
+func (s *Store) deleteMeasured(ctx context.Context, measureQuery, deleteQuery string, args []any) (rows, bytes int64, err error) {
 	var size sql.NullInt64
-	if err = s.db.QueryRowContext(ctx, measureSQL, args...).Scan(&size); err != nil {
+	if err = queryRowContext(ctx, s.db, measureQuery, args...).Scan(&size); err != nil {
 		return 0, 0, err
 	}
-	res, err := s.db.ExecContext(ctx, deleteSQL, args...)
+	res, err := execQueryContext(ctx, s.db, deleteQuery, args...)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -136,7 +136,7 @@ func (s *Store) pruneSchemas(ctx context.Context, key SnapshotKey, cutoff time.T
 		size int64
 	}
 	cand, err := func() ([]candidate, error) {
-		r, err := s.db.QueryContext(ctx, hq("prune-schema-candidates"),
+		r, err := queryRowsContext(ctx, s.db, "prune-schema-candidates",
 			pid, did, formatHistoryTS(cutoff), pid, did, keep)
 		if err != nil {
 			return nil, err
@@ -183,7 +183,7 @@ func (s *Store) pruneSchemas(ctx context.Context, key SnapshotKey, cutoff time.T
 }
 
 func (s *Store) scanStrings(ctx context.Context, name string, args ...any) ([]string, error) {
-	r, err := s.db.QueryContext(ctx, hq(name), args...)
+	r, err := queryRowsContext(ctx, s.db, name, args...)
 	if err != nil {
 		return nil, err
 	}

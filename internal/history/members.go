@@ -58,7 +58,7 @@ func (s *Store) MemberBaseline(ctx context.Context, key SnapshotKey, kind Snapsh
 	}
 
 	var payload string
-	err = s.db.QueryRowContext(ctx, hq(payloadQ), id).Scan(&payload)
+	err = queryRowContext(ctx, s.db, payloadQ, id).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StoredSnapshot{}, false, nil
 	}
@@ -119,7 +119,7 @@ func (s *Store) QueryBaselineHash(ctx context.Context, key SnapshotKey, label st
 
 func (s *Store) queryPostmasterStart(ctx context.Context, key SnapshotKey, id int64) (*time.Time, error) {
 	var raw sql.NullString
-	err := s.db.QueryRowContext(ctx, hq("query-postmaster-start"),
+	err := queryRowContext(ctx, s.db, "query-postmaster-start",
 		string(key.ProjectID), string(key.DatabaseID), id,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -147,7 +147,7 @@ func (s *Store) memberBaselineRef(ctx context.Context, key SnapshotKey, queryNam
 	if notAfter.Before(bound) {
 		bound = notAfter
 	}
-	rows, err := s.db.QueryContext(ctx, hq(queryName),
+	rows, err := queryRowsContext(ctx, s.db, queryName,
 		string(key.ProjectID), string(key.DatabaseID), label, formatHistoryTS(bound), memberBaselineScan)
 	if err != nil {
 		return 0, "", false, err
@@ -235,7 +235,7 @@ func (s *Store) ListPoolMembers(ctx context.Context, key SnapshotKey, kind Snaps
 	}
 	keyArgs := []any{string(key.ProjectID), string(key.DatabaseID), kind.NodeLabel}
 	var newestTS sql.NullString
-	err := s.db.QueryRowContext(ctx, hq(kindQuery("pool-members-max", kind.Tag)), keyArgs...).Scan(&newestTS)
+	err := queryRowContext(ctx, s.db, kindQuery("pool-members-max", kind.Tag), keyArgs...).Scan(&newestTS)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func (s *Store) ListPoolMembers(ctx context.Context, key SnapshotKey, kind Snaps
 	if !newestTS.Valid || !parsed {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, hq(kindQuery("pool-members", kind.Tag)),
+	rows, err := queryRowsContext(ctx, s.db, kindQuery("pool-members", kind.Tag),
 		string(key.ProjectID), string(key.DatabaseID), kind.NodeLabel,
 		formatHistoryTS(newest.Add(-poolMemberMaxAge)), poolMemberSyncScan)
 	if err != nil {
@@ -331,7 +331,7 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 	}
 
 	// lower bound: a server last seen months ago must not count
-	rows, err := s.db.QueryContext(ctx, hq("activity-members"),
+	rows, err := queryRowsContext(ctx, s.db, "activity-members",
 		string(key.ProjectID), string(key.DatabaseID), newest.Node.Source,
 		formatHistoryTS(newest.Node.Timestamp.Add(-age)), formatHistoryTS(newest.Node.Timestamp),
 		scan)
@@ -374,7 +374,7 @@ func (s *Store) activityMembers(ctx context.Context, key SnapshotKey, newest sch
 	out := make([]schema.ActivityStatsSnapshot, 0, len(ids))
 	for _, id := range ids {
 		var payload string
-		err := s.db.QueryRowContext(ctx, hq("payload-by-id-activity"), id).Scan(&payload)
+		err := queryRowContext(ctx, s.db, "payload-by-id-activity", id).Scan(&payload)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

@@ -108,9 +108,9 @@ func Open(path string) (*Store, error) {
 // the switch stays on the rollback journal.
 func enableWAL(db *sql.DB) string {
 	var journal string
-	if err := db.QueryRow(hq("pragma-journal-mode-wal")).Scan(&journal); err != nil {
+	if err := queryRow(db, "pragma-journal-mode-wal").Scan(&journal); err != nil {
 		slog.Debug("history db stays on the rollback journal", "err", err)
-		if err := db.QueryRow(hq("pragma-journal-mode")).Scan(&journal); err != nil {
+		if err := queryRow(db, "pragma-journal-mode").Scan(&journal); err != nil {
 			return "unknown"
 		}
 	}
@@ -120,7 +120,7 @@ func enableWAL(db *sql.DB) string {
 // true if this looks like an old rust history.db, not ours
 func isForeignStore(db *sql.DB) (bool, error) {
 	var name string
-	err := db.QueryRow(hq("foreign-store-snapshots")).Scan(&name)
+	err := queryRow(db, "foreign-store-snapshots").Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -128,7 +128,7 @@ func isForeignStore(db *sql.DB) (bool, error) {
 		return false, fmt.Errorf("inspect history db: %w", err)
 	}
 
-	rows, err := db.Query(hq("pragma-table-info-snapshots"))
+	rows, err := queryRows(db, "pragma-table-info-snapshots")
 	if err != nil {
 		return false, fmt.Errorf("inspect snapshots table: %w", err)
 	}
@@ -155,14 +155,14 @@ func isForeignStore(db *sql.DB) (bool, error) {
 // save our schema version into the db
 func stampVersion(db *sql.DB) Compat {
 	var v int
-	if err := db.QueryRow(hq("pragma-user-version")).Scan(&v); err != nil {
+	if err := queryRow(db, "pragma-user-version").Scan(&v); err != nil {
 		return CompatOK
 	}
 	if v > HistorySchemaVersion {
 		return CompatNewer
 	}
 	if v != HistorySchemaVersion {
-		_, _ = db.Exec(hq("pragma-set-user-version"))
+		_, _ = execQuery(db, "pragma-set-user-version")
 	}
 	return CompatOK
 }
@@ -286,25 +286,25 @@ func (s *Store) refPayload(ctx context.Context, key SnapshotKey, d tableDesc, no
 	switch at.Kind {
 	case RefLatest:
 		detail = "latest " + d.detailNoun
-		err = s.db.QueryRowContext(ctx, hq("ref-latest-"+suffix), args...).Scan(&jsonStr)
+		err = queryRowContext(ctx, s.db, "ref-latest-"+suffix, args...).Scan(&jsonStr)
 	case RefAt:
 		detail = fmt.Sprintf("%s at-or-before %s", d.detailNoun, at.At.Format(time.RFC3339))
 		args = append(args, formatHistoryTS(at.At))
-		err = s.db.QueryRowContext(ctx, hq("ref-at-"+suffix), args...).Scan(&jsonStr)
+		err = queryRowContext(ctx, s.db, "ref-at-"+suffix, args...).Scan(&jsonStr)
 	case RefHash:
 		detail = fmt.Sprintf("%s hash %s", d.detailNoun, at.Hash)
 		// git-style prefix match; content twins resolve newest-wins
 		var hash string
 		if hash, err = resolveHashPrefix(ctx, s.db, at.Hash,
-			hq("ref-prefix-"+suffix),
+			"ref-prefix-"+suffix,
 			append(append([]any{}, args...), likePrefix(at.Hash))...); err == nil {
-			err = s.db.QueryRowContext(ctx, hq("ref-hash-"+suffix),
+			err = queryRowContext(ctx, s.db, "ref-hash-"+suffix,
 				append(args, hash)...).Scan(&jsonStr)
 		}
 	case RefIndex:
 		detail = fmt.Sprintf("%s latest~%d", d.detailNoun, at.Index)
 		args = append(args, at.Index)
-		err = s.db.QueryRowContext(ctx, hq("ref-index-"+suffix), args...).Scan(&jsonStr)
+		err = queryRowContext(ctx, s.db, "ref-index-"+suffix, args...).Scan(&jsonStr)
 	default:
 		return "", fmt.Errorf("unknown SnapshotRef kind: %d", at.Kind)
 	}
@@ -335,7 +335,7 @@ func (s *Store) listKind(ctx context.Context, key SnapshotKey, d tableDesc, node
 	}
 	args = append(args, from, to)
 
-	rows, err := s.db.QueryContext(ctx, hq("list-"+suffix), args...)
+	rows, err := queryRowsContext(ctx, s.db, "list-"+suffix, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +361,7 @@ func (s *Store) latestKind(ctx context.Context, key SnapshotKey, d tableDesc, no
 		args = append(args, nodeLabel)
 	}
 
-	ss, err := scanSummary(s.db.QueryRowContext(ctx, hq("latest-summary-"+suffix), args...), d.tag)
+	ss, err := scanSummary(queryRowContext(ctx, s.db, "latest-summary-"+suffix, args...), d.tag)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -384,7 +384,7 @@ func (s *Store) resolvePrefixMatches(ctx context.Context, key SnapshotKey, hashP
 	var matches []SnapshotSummary
 	for _, d := range kinds {
 		err := func() error {
-			rows, err := s.db.QueryContext(ctx, hq("resolve-prefix-"+d.tag.String()),
+			rows, err := queryRowsContext(ctx, s.db, "resolve-prefix-"+d.tag.String(),
 				pid, did, like)
 			if err != nil {
 				return err
@@ -415,11 +415,11 @@ func (s *Store) migrate() error {
 	// touching its schema either fails the open or silently re-imposes them.
 	// Open() classifies it CompatNewer right after this returns.
 	var userVersion int
-	if err := s.db.QueryRow(hq("pragma-user-version")).Scan(&userVersion); err == nil && userVersion > HistorySchemaVersion {
+	if err := queryRow(s.db, "pragma-user-version").Scan(&userVersion); err == nil && userVersion > HistorySchemaVersion {
 		return nil
 	}
 
-	_, err := s.db.Exec(hq("migrate-schema"))
+	_, err := execQuery(s.db, "migrate-schema")
 	if err != nil {
 		return fmt.Errorf("migration failed: %w", err)
 	}
@@ -434,7 +434,7 @@ func (s *Store) migrate() error {
 		}
 	}
 	// no ALTER for db_url_hash: isForeignStore refuses any snapshots table without it
-	if _, err := s.db.Exec(hq("migrate-index-snapshots-db-url-hash")); err != nil {
+	if _, err := execQuery(s.db, "migrate-index-snapshots-db-url-hash"); err != nil {
 		return fmt.Errorf("migration failed (idx_snapshots_db_url_hash): %w", err)
 	}
 
@@ -463,7 +463,7 @@ func (s *Store) migrate() error {
 	// INSERT OR IGNORE does from here on. NULL-keyed rows are skipped: a unique
 	// index treats their keys as distinct, so deduping them would over-delete.
 	if userVersion < HistorySchemaVersion {
-		res, err := s.db.Exec(hq("migrate-dedupe-query-stats"))
+		res, err := execQuery(s.db, "migrate-dedupe-query-stats")
 		if err != nil {
 			return fmt.Errorf("migration failed (query_stats dedupe): %w", err)
 		}
@@ -473,7 +473,7 @@ func (s *Store) migrate() error {
 
 		// Pre-members rows can't be rehashed and would collide on push; drop
 		// them. Empty captures survive; json_valid guards corrupt payloads.
-		res, err = s.db.Exec(hq("migrate-drop-pre-members-query-stats"))
+		res, err = execQuery(s.db, "migrate-drop-pre-members-query-stats")
 		if err != nil {
 			return fmt.Errorf("migration failed (query_stats pre-members): %w", err)
 		}
@@ -481,17 +481,17 @@ func (s *Store) migrate() error {
 			slog.Info("history migration removed pre-members query stats", "rows", n)
 		}
 	}
-	if _, err := s.db.Exec(hq("migrate-index-query-stats-content-key")); err != nil {
+	if _, err := execQuery(s.db, "migrate-index-query-stats-content-key"); err != nil {
 		return fmt.Errorf("migration failed (query_stats_by_content_key): %w", err)
 	}
-	if _, err := s.db.Exec(hq("migrate-index-planner-stats-content-key")); err != nil {
+	if _, err := execQuery(s.db, "migrate-index-planner-stats-content-key"); err != nil {
 		return fmt.Errorf("migration failed (planner_stats_by_content_key): %w", err)
 	}
 
 	// Best-effort read-only index: a read-only or busy history.db must still open.
 	// Ascending timestamp + rowid tail yields "timestamp DESC, id DESC" without a sort.
 	for _, name := range []string{"migrate-index-activity-label", "migrate-index-query-label"} {
-		if _, err := s.db.Exec(hq(name)); err != nil {
+		if _, err := execQuery(s.db, name); err != nil {
 			slog.Debug("label index not created", "query", name, "err", err)
 		}
 	}
@@ -500,7 +500,7 @@ func (s *Store) migrate() error {
 
 // execIfMissingColumn is the idempotence guard for legacy upgrades.
 func (s *Store) execIfMissingColumn(queryName string) error {
-	_, err := s.db.Exec(hq(queryName))
+	_, err := execQuery(s.db, queryName)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 		return fmt.Errorf("migration failed (%s): %w", queryName, err)
 	}
@@ -512,7 +512,7 @@ func (s *Store) execIfMissingColumn(queryName string) error {
 func (s *Store) rebuildPlannerStats() error {
 	// origin 'u' is an inline constraint's autoindex; our explicit index is 'c'.
 	var inlineUnique int
-	if err := s.db.QueryRow(hq("rebuild-planner-inspect-inline-unique")).Scan(&inlineUnique); err != nil {
+	if err := queryRow(s.db, "rebuild-planner-inspect-inline-unique").Scan(&inlineUnique); err != nil {
 		return fmt.Errorf("migration failed (inspect planner_stats): %w", err)
 	}
 	if inlineUnique == 0 {
@@ -534,7 +534,7 @@ func (s *Store) rebuildPlannerStats() error {
 		"rebuild-planner-create-key-index",
 		"rebuild-planner-create-schema-ref-index",
 	} {
-		if _, err := tx.Exec(hq(name)); err != nil {
+		if _, err := execQuery(tx, name); err != nil {
 			return fmt.Errorf("migration failed (planner_stats rebuild): %w", err)
 		}
 	}
@@ -565,7 +565,7 @@ func (s *Store) putSchema(ctx context.Context, key SnapshotKey, snap *schema.Sch
 		latestID   int64
 		latestHash string
 	)
-	err := s.db.QueryRowContext(ctx, hq("put-schema-read-latest"), pid, did).Scan(&latestID, &latestHash)
+	err := queryRowContext(ctx, s.db, "put-schema-read-latest", pid, did).Scan(&latestID, &latestHash)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return PutInserted, fmt.Errorf("cannot read latest snapshot: %w", err)
 	}
@@ -605,7 +605,7 @@ func (s *Store) putSchema(ctx context.Context, key SnapshotKey, snap *schema.Sch
 		// snapshot log joins stats to versions on it, and --due reads it.
 		// The hash guard keeps a concurrent capture that moved latest between
 		// the read above and this update from losing its payload.
-		res, err := s.db.ExecContext(ctx, hq("put-schema-update"),
+		res, err := execQueryContext(ctx, s.db, "put-schema-update",
 			string(data), snap.Database, latestID, snap.ContentHash,
 		)
 		if err != nil {
@@ -621,7 +621,7 @@ func (s *Store) putSchema(ctx context.Context, key SnapshotKey, snap *schema.Sch
 		return PutInserted, nil
 	}
 
-	_, err = s.db.ExecContext(ctx, hq("put-schema-insert"),
+	_, err = execQueryContext(ctx, s.db, "put-schema-insert",
 		syntheticDBURLHash(key), formatHistoryTS(snap.Timestamp),
 		snap.ContentHash, snap.Database, string(data), pid, did, localFlag(capturedLocally),
 	)
@@ -641,7 +641,7 @@ func (s *Store) canRefreshSchemaPayload(ctx context.Context, id int64, snap *sch
 		storedAt, storedSystem, storedDeps sql.NullString
 		storedVersion                      any
 	)
-	err := s.db.QueryRowContext(ctx, hq("can-refresh-schema-payload"), id).
+	err := queryRowContext(ctx, s.db, "can-refresh-schema-payload", id).
 		Scan(&storedAt, &storedVersion, &storedSystem, &storedDeps)
 	if err != nil {
 		return false, fmt.Errorf("cannot read latest snapshot: %w", err)
@@ -682,7 +682,7 @@ func (s *Store) canRefreshSchemaPayload(ctx context.Context, id int64, snap *sch
 // dependenciesChanged reports whether the stored payload has older edges.
 func (s *Store) dependenciesChanged(ctx context.Context, id int64, hash string) (bool, error) {
 	var stored sql.NullString
-	err := s.db.QueryRowContext(ctx, hq("dependencies-changed"), id).Scan(&stored)
+	err := queryRowContext(ctx, s.db, "dependencies-changed", id).Scan(&stored)
 	if err != nil {
 		return false, fmt.Errorf("cannot read stored dependency hash: %w", err)
 	}
@@ -692,7 +692,7 @@ func (s *Store) dependenciesChanged(ctx context.Context, id int64, hash string) 
 // reuseStoredDependencies keeps edges when a newer payload has none.
 func (s *Store) reuseStoredDependencies(ctx context.Context, id int64, snap *schema.SchemaSnapshot) error {
 	var rawDeps, hash sql.NullString
-	err := s.db.QueryRowContext(ctx, hq("stored-dependencies"), id).Scan(&rawDeps, &hash)
+	err := queryRowContext(ctx, s.db, "stored-dependencies", id).Scan(&rawDeps, &hash)
 	if err != nil {
 		return fmt.Errorf("cannot read stored dependencies: %w", err)
 	}
@@ -737,7 +737,7 @@ func (s *Store) GetSchema(ctx context.Context, key SnapshotKey, at SnapshotRef) 
 // its older twin's, and an index would shift under a concurrent capture
 func (s *Store) GetSchemaByID(ctx context.Context, key SnapshotKey, id int64) (*schema.SchemaSnapshot, error) {
 	var jsonStr string
-	err := s.db.QueryRowContext(ctx, hq("get-schema-by-id"),
+	err := queryRowContext(ctx, s.db, "get-schema-by-id",
 		string(key.ProjectID), string(key.DatabaseID), id,
 	).Scan(&jsonStr)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -780,14 +780,14 @@ func (s *Store) schemaByExactHash(ctx context.Context, key SnapshotKey, hash str
 	var jsonStr string
 	var err error
 	if atOrBefore != nil {
-		err = s.db.QueryRowContext(ctx, hq("schema-by-exact-hash-at"),
+		err = queryRowContext(ctx, s.db, "schema-by-exact-hash-at",
 			pid, did, hash, formatHistoryTS(*atOrBefore)).Scan(&jsonStr)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = s.db.QueryRowContext(ctx, hq("schema-by-exact-hash-oldest"),
+			err = queryRowContext(ctx, s.db, "schema-by-exact-hash-oldest",
 				pid, did, hash).Scan(&jsonStr)
 		}
 	} else {
-		err = s.db.QueryRowContext(ctx, hq("schema-by-exact-hash"),
+		err = queryRowContext(ctx, s.db, "schema-by-exact-hash",
 			pid, did, hash).Scan(&jsonStr)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -903,7 +903,7 @@ func (s *Store) CountCascade(ctx context.Context, key SnapshotKey, snap Snapshot
 		{"count-cascade-activity", &out.Activity},
 		{"count-cascade-query", &out.QueryStats},
 	} {
-		if err := s.db.QueryRowContext(ctx, hq(t.query),
+		if err := queryRowContext(ctx, s.db, t.query,
 			string(key.ProjectID), string(key.DatabaseID), snap.ContentHash,
 		).Scan(t.into); err != nil {
 			return CascadeCounts{}, err
@@ -924,7 +924,7 @@ func (s *Store) CountContentTwins(ctx context.Context, key SnapshotKey, snap Sna
 		args = append(args, snap.Kind.NodeLabel)
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, hq("count-twins-"+d.tag.String()), args...).Scan(&n)
+	err := queryRowContext(ctx, s.db, "count-twins-"+d.tag.String(), args...).Scan(&n)
 	return n, err
 }
 
@@ -952,7 +952,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, key SnapshotKey, snap Snapsh
 func (s *Store) deleteStatsRow(ctx context.Context, key SnapshotKey, snap SnapshotSummary, tag SnapshotKindTag) (DeletedSnapshot, error) {
 	pid := string(key.ProjectID)
 	did := string(key.DatabaseID)
-	res, err := s.db.ExecContext(ctx, hq("delete-row-"+tag.String()),
+	res, err := execQueryContext(ctx, s.db, "delete-row-"+tag.String(),
 		snap.ID, pid, did)
 	if err != nil {
 		return DeletedSnapshot{}, err
@@ -984,7 +984,7 @@ func (s *Store) DeleteSchemaSnapshot(ctx context.Context, key SnapshotKey, snap 
 
 	// cascade off the hash from the deleted row, not the caller struct
 	var hash string
-	err = tx.QueryRowContext(ctx, hq("delete-schema-row-returning-hash"),
+	err = queryRowContext(ctx, tx, "delete-schema-row-returning-hash",
 		snap.ID, pid, did).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeletedSnapshot{}, fmt.Errorf("%w (id %d)", ErrSnapshotNotFound, snap.ID)
@@ -997,20 +997,20 @@ func (s *Store) DeleteSchemaSnapshot(ctx context.Context, key SnapshotKey, snap 
 
 	// a surviving content twin still binds these stats
 	var twins int
-	if err := tx.QueryRowContext(ctx, hq("count-schema-twins"),
+	if err := queryRowContext(ctx, tx, "count-schema-twins",
 		pid, did, hash).Scan(&twins); err != nil {
 		return DeletedSnapshot{}, err
 	}
 	if twins == 0 {
-		pr, err := tx.ExecContext(ctx, hq("delete-cascade-planner"), pid, did, hash)
+		pr, err := execQueryContext(ctx, tx, "delete-cascade-planner", pid, did, hash)
 		if err != nil {
 			return DeletedSnapshot{}, err
 		}
-		ar, err := tx.ExecContext(ctx, hq("delete-cascade-activity"), pid, did, hash)
+		ar, err := execQueryContext(ctx, tx, "delete-cascade-activity", pid, did, hash)
 		if err != nil {
 			return DeletedSnapshot{}, err
 		}
-		qr, err := tx.ExecContext(ctx, hq("delete-cascade-query"), pid, did, hash)
+		qr, err := execQueryContext(ctx, tx, "delete-cascade-query", pid, did, hash)
 		if err != nil {
 			return DeletedSnapshot{}, err
 		}
@@ -1034,7 +1034,7 @@ func (s *Store) DeleteSchemaSnapshot(ctx context.Context, key SnapshotKey, snap 
 
 // rows with NULL project/database are legacy and not exportable as keyed streams
 func (s *Store) ListKeys(ctx context.Context) ([]SnapshotKey, error) {
-	rows, err := s.db.QueryContext(ctx, hq("list-keys"))
+	rows, err := queryRowsContext(ctx, s.db, "list-keys")
 	if err != nil {
 		return nil, err
 	}
@@ -1130,7 +1130,7 @@ func (s *Store) ListKinds(ctx context.Context, key SnapshotKey) ([]SnapshotKind,
 	for _, d := range allKinds {
 		if !d.perNode {
 			var n int
-			if err := s.db.QueryRowContext(ctx, hq("list-kinds-count-"+d.tag.String()), pid, did).Scan(&n); err != nil {
+			if err := queryRowContext(ctx, s.db, "list-kinds-count-"+d.tag.String(), pid, did).Scan(&n); err != nil {
 				return nil, err
 			}
 			if n > 0 {
@@ -1140,7 +1140,7 @@ func (s *Store) ListKinds(ctx context.Context, key SnapshotKey) ([]SnapshotKind,
 		}
 
 		err := func() error {
-			rows, err := s.db.QueryContext(ctx, hq("list-kinds-nodes-"+d.tag.String()), pid, did)
+			rows, err := queryRowsContext(ctx, s.db, "list-kinds-nodes-"+d.tag.String(), pid, did)
 			if err != nil {
 				return err
 			}

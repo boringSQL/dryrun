@@ -100,7 +100,7 @@ func (s *Store) streamSpan(ctx context.Context, key SnapshotKey, stream string, 
 		oldest, newest sql.NullString
 		nodeCount      int
 	)
-	err := s.db.QueryRowContext(ctx, hq("stream-span-"+stream),
+	err := queryRowContext(ctx, s.db, "stream-span-"+stream,
 		readableTS, readableTS, readableTS,
 		string(key.ProjectID), string(key.DatabaseID),
 	).Scan(&span.Rows, &corrupt, &oldest, &newest, &nodeCount)
@@ -128,7 +128,7 @@ func (s *Store) streamSpan(ctx context.Context, key SnapshotKey, stream string, 
 // ever seen, so a caller wanting "replica stopped pushing" needs
 // LastCaptureAttemptAt per label rather than this.
 func (s *Store) lastAttempts(ctx context.Context, key SnapshotKey) (map[string]*time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, hq("last-attempts"),
+	rows, err := queryRowsContext(ctx, s.db, "last-attempts",
 		readableTS, string(key.ProjectID), string(key.DatabaseID))
 	if err != nil {
 		return nil, err
@@ -177,7 +177,7 @@ func spanBound(v sql.NullString, unreadable map[string]bool) *time.Time {
 // whole inventory.
 func (s *Store) LatestDatabaseName(ctx context.Context, key SnapshotKey) (string, error) {
 	var name string
-	err := s.db.QueryRowContext(ctx, hq("latest-database-name"),
+	err := queryRowContext(ctx, s.db, "latest-database-name",
 		string(key.ProjectID), string(key.DatabaseID)).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

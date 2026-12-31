@@ -177,7 +177,7 @@ func (s *Store) fingerprintWindow(ctx context.Context, key SnapshotKey, nodeLabe
 	armArgs := append([]any{string(key.ProjectID), string(key.DatabaseID), nodeLabel, formatHistoryTS(end.Add(-nodeFingerprintAge))}, until...)
 	armArgs = append(armArgs, nodeFingerprintRows)
 	args := append(append(append([]any{}, armArgs...), armArgs...), nodeFingerprintRows)
-	rows, err := s.db.QueryContext(ctx, hq(queryName), args...)
+	rows, err := queryRowsContext(ctx, s.db, queryName, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (s *Store) fingerprintWindow(ctx context.Context, key SnapshotKey, nodeLabe
 // Walks the activity stream in capture order; query counters are excluded
 // because pgss deallocation makes their decreases routine (2.8.4).
 func (s *Store) counterRegressions(ctx context.Context, key SnapshotKey, nodeLabel string) (count int, first, last *time.Time, err error) {
-	rows, err := s.db.QueryContext(ctx, hq("counter-regressions"),
+	rows, err := queryRowsContext(ctx, s.db, "counter-regressions",
 		string(key.ProjectID), string(key.DatabaseID), nodeLabel)
 	if err != nil {
 		return 0, nil, nil, err
@@ -263,7 +263,7 @@ func (s *Store) LastCaptureAt(ctx context.Context, key SnapshotKey, nodeLabel, s
 	}
 
 	var ts string
-	err := s.db.QueryRowContext(ctx, hq("last-capture-"+stream), args...).Scan(&ts)
+	err := queryRowContext(ctx, s.db, "last-capture-"+stream, args...).Scan(&ts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, false, nil
 	}
@@ -325,7 +325,7 @@ func roleFromExtract(standby sql.NullInt64) string {
 
 func (s *Store) aggregateNodes(ctx context.Context, key SnapshotKey, tag SnapshotKindTag) (map[string]*nodeAgg, error) {
 	pid, did := string(key.ProjectID), string(key.DatabaseID)
-	rows, err := s.db.QueryContext(ctx, hq(kindQuery("aggregate-nodes", tag)),
+	rows, err := queryRowsContext(ctx, s.db, kindQuery("aggregate-nodes", tag),
 		pid, did, pid, did)
 	if err != nil {
 		return nil, err
